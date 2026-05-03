@@ -122,6 +122,7 @@ func TestPoolGroupSchedulerRunsTick(t *testing.T) {
 	group, ticker := newScheduledGroupWithManualTicker(t, time.Second, "alpha")
 
 	ticker.tick()
+
 	status := waitForGroupSchedulerStatus(t, group, func(status ControllerCycleStatusSnapshot) bool {
 		return status.Status == ControllerCycleStatusSkipped
 	})
@@ -138,10 +139,13 @@ func TestPoolGroupSchedulerUpdatesControllerStatus(t *testing.T) {
 	group, ticker := newScheduledGroupWithManualTicker(t, time.Second, "alpha")
 
 	ticker.tick()
+
 	first := waitForGroupSchedulerStatus(t, group, func(status ControllerCycleStatusSnapshot) bool {
 		return status.Status == ControllerCycleStatusSkipped
 	})
+
 	ticker.tick()
+
 	second := waitForGroupSchedulerStatus(t, group, func(status ControllerCycleStatusSnapshot) bool {
 		return status.Status == ControllerCycleStatusSkipped &&
 			status.AttemptGeneration.After(first.AttemptGeneration)
@@ -159,6 +163,7 @@ func TestPoolGroupSchedulerDoesNotRetainFullReport(t *testing.T) {
 	group, ticker := newScheduledGroupWithManualTicker(t, time.Second, "alpha")
 
 	ticker.tick()
+
 	_ = waitForGroupSchedulerStatus(t, group, func(status ControllerCycleStatusSnapshot) bool {
 		return status.Status == ControllerCycleStatusSkipped
 	})
@@ -199,10 +204,13 @@ func TestPoolGroupSchedulerContinuesAfterTickFailure(t *testing.T) {
 	t.Cleanup(group.stopCoordinatorScheduler)
 
 	ticker.tick()
+
 	if got := requireGroupSchedulerValue(t, ticks, "first scheduled failure"); got != 1 {
 		t.Fatalf("first scheduled tick = %d, want 1", got)
 	}
+
 	ticker.tick()
+
 	if got := requireGroupSchedulerValue(t, ticks, "second scheduled failure"); got != 2 {
 		t.Fatalf("second scheduled tick = %d, want 2 after transient failure", got)
 	}
@@ -246,11 +254,14 @@ func TestPoolGroupSchedulerRuntimeContinuesAfterSyntheticFailedTick(t *testing.T
 	t.Cleanup(group.stopCoordinatorScheduler)
 
 	ticker.tick()
+
 	first := requireGroupSchedulerStatusValue(t, statuses, "first failed scheduled tick")
 	if first.Status != ControllerCycleStatusFailed {
 		t.Fatalf("first failed scheduled status = %+v, want Failed", first)
 	}
+
 	ticker.tick()
+
 	second := requireGroupSchedulerStatusValue(t, statuses, "second failed scheduled tick")
 	if second.Status != ControllerCycleStatusFailed || attempts != 2 {
 		t.Fatalf("second failed scheduled status = %+v attempts=%d, want Failed after continuation", second, attempts)
@@ -273,6 +284,7 @@ func TestPoolGroupSchedulerStopsAfterClosedTick(t *testing.T) {
 	}))
 
 	ticker.tick()
+
 	waitForGroupSchedulerRuntimeStopped(t, group, "closed group tick")
 	assertManualControllerSchedulerTickerStopped(t, ticker)
 }
@@ -284,11 +296,13 @@ func TestPoolGroupSchedulerCloseWhileIdle(t *testing.T) {
 	group, ticker := newScheduledGroupWithManualTicker(t, time.Second, "alpha")
 
 	before := group.ControllerStatus()
+
 	requireGroupNoError(t, group.Close())
 	ticker.tick()
 
 	assertPoolGroupSchedulerStopped(t, group, "closed group")
 	assertManualControllerSchedulerTickerStopped(t, ticker)
+
 	if after := group.ControllerStatus(); after != before {
 		t.Fatalf("controller status after close+manual ticker tick = %+v, want unchanged %+v", after, before)
 	}
@@ -330,6 +344,7 @@ func TestPoolGroupSchedulerCloseWhileTickRunningDoesNotDeadlock(t *testing.T) {
 
 	group.coordinator.mu.Lock()
 	ticker.tick()
+
 	waitForControllerCycleGate(t, "group scheduler", group.coordinator.cycleGate.isRunning)
 
 	closed := make(chan error, 1)
@@ -338,6 +353,7 @@ func TestPoolGroupSchedulerCloseWhileTickRunningDoesNotDeadlock(t *testing.T) {
 	}()
 
 	group.coordinator.mu.Unlock()
+
 	requireGroupNoError(t, requireGroupSchedulerError(t, closed, "Close while scheduled tick is running"))
 	if group.coordinatorScheduler.isRunning() {
 		t.Fatal("scheduler still running after Close raced with scheduled tick")
@@ -356,6 +372,7 @@ func TestPoolGroupSchedulerCloseWhileManualTickRunning(t *testing.T) {
 		var report PoolGroupCoordinatorReport
 		manual <- group.TickInto(&report)
 	}()
+
 	waitForControllerCycleGate(t, "manual group tick", group.coordinator.cycleGate.isRunning)
 
 	closed := make(chan error, 1)
@@ -364,6 +381,7 @@ func TestPoolGroupSchedulerCloseWhileManualTickRunning(t *testing.T) {
 	}()
 
 	group.coordinator.mu.Unlock()
+
 	requireGroupNoError(t, requireGroupSchedulerError(t, manual, "manual TickInto while Close waits"))
 	requireGroupNoError(t, requireGroupSchedulerError(t, closed, "Close while manual TickInto is running"))
 	assertPoolGroupSchedulerStopped(t, group, "closed group")
@@ -377,6 +395,7 @@ func TestPoolGroupSchedulerManualTickOverlap(t *testing.T) {
 
 	group.coordinator.mu.Lock()
 	ticker.tick()
+
 	waitForControllerCycleGate(t, "group scheduler", group.coordinator.cycleGate.isRunning)
 
 	var report PoolGroupCoordinatorReport
@@ -386,6 +405,7 @@ func TestPoolGroupSchedulerManualTickOverlap(t *testing.T) {
 	}
 
 	group.coordinator.mu.Unlock()
+
 	_ = waitForGroupSchedulerStatus(t, group, func(status ControllerCycleStatusSnapshot) bool {
 		return status.Status == ControllerCycleStatusSkipped
 	})
@@ -400,6 +420,7 @@ func TestPoolGroupSchedulerManualTickMayOverlapAndIsRejected(t *testing.T) {
 
 	group.coordinator.mu.Lock()
 	ticker.tick()
+
 	waitForControllerCycleGate(t, "group scheduler", group.coordinator.cycleGate.isRunning)
 
 	var report PoolGroupCoordinatorReport
@@ -409,6 +430,7 @@ func TestPoolGroupSchedulerManualTickMayOverlapAndIsRejected(t *testing.T) {
 	}
 
 	group.coordinator.mu.Unlock()
+
 	_ = waitForGroupSchedulerStatus(t, group, func(status ControllerCycleStatusSnapshot) bool {
 		return status.Status == ControllerCycleStatusSkipped
 	})
@@ -630,9 +652,11 @@ func TestPoolGroupSchedulerDoesNotRetainFullReports(t *testing.T) {
 	group, ticker := newScheduledGroupWithManualTicker(t, time.Second, "alpha")
 
 	ticker.tick()
+
 	_ = waitForGroupSchedulerStatus(t, group, func(status ControllerCycleStatusSnapshot) bool {
 		return status.Status == ControllerCycleStatusSkipped
 	})
+
 	assertPoolGroupDoesNotHaveReportFields(t)
 }
 

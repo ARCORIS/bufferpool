@@ -62,7 +62,9 @@ func (g *PoolGroup) Close() error {
 	if closeErr := g.registry.closeAll(); closeErr != nil {
 		multierr.AppendInto(&err, closeErr)
 	}
+
 	g.lifecycle.MarkClosed()
 	g.generation.Advance()
+
 	return err
 }

@@ -171,16 +171,19 @@ func validateGroupPartitions(partitions []GroupPartitionConfig) error {
 			multierr.AppendInto(&err, newError(ErrInvalidOptions, errGroupConfigEmptyPartitionName))
 			continue
 		}
+
 		if _, exists := seen[partitionConfig.Name]; exists {
 			multierr.AppendInto(&err, newError(ErrInvalidOptions, errGroupConfigDuplicatePartition+": "+partitionConfig.Name))
 			continue
 		}
+
 		seen[partitionConfig.Name] = struct{}{}
 
 		if nameErr := validateGroupPartitionNameMatch(partitionConfig); nameErr != nil {
 			multierr.AppendInto(&err, nameErr)
 			continue
 		}
+
 		if partitionErr := partitionConfig.Config.Validate(); partitionErr != nil {
 			multierr.AppendInto(&err, wrapError(ErrInvalidOptions, partitionErr, errGroupConfigInvalidPartition+": "+partitionConfig.Name))
 		}
@@ -209,6 +212,7 @@ func (p GroupPoolConfig) Normalize() GroupPoolConfig {
 	if normalized.Name != "" && isPoolConfigNameUnset(poolConfig.Name) {
 		poolConfig.Name = normalized.Name
 	}
+
 	normalized.Config = poolConfig.Normalize()
 
 	return normalized
@@ -224,6 +228,7 @@ func (p GroupPartitionConfig) Normalize() GroupPartitionConfig {
 	if normalized.Name != "" && (partitionName == "" || partitionName == DefaultPartitionName) {
 		partitionConfig.Name = normalized.Name
 	}
+
 	normalized.Config = partitionConfig.Normalize()
 
 	return normalized

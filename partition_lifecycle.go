@@ -73,7 +73,9 @@ func (p *PoolPartition) Close() error {
 	if closeErr := p.registry.closeAll(); closeErr != nil {
 		multierr.AppendInto(&err, closeErr)
 	}
+
 	p.lifecycle.MarkClosed()
 	p.generation.Advance()
+
 	return err
 }

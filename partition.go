@@ -152,6 +152,7 @@ func newPoolPartition(config PoolPartitionConfig, tickerFactory controllerSchedu
 	partition.controller.init(clock.Default(), normalized.Policy)
 	partition.generation.Store(InitialGeneration)
 	partition.publishRuntimeSnapshot(newPartitionRuntimeSnapshot(InitialGeneration, normalized.Policy))
+
 	partition.lifecycle.Activate()
 
 	if err := partition.startControllerScheduler(tickerFactory); err != nil {
@@ -230,6 +231,7 @@ func (p *PoolPartition) Acquire(poolName string, size int) (Lease, error) {
 	}
 
 	index, _ := p.registry.poolIndex(poolName)
+
 	lease, err := p.leases.Acquire(pool, size)
 	if err != nil {
 		return Lease{}, err
@@ -253,6 +255,7 @@ func (p *PoolPartition) AcquireSize(poolName string, size Size) (Lease, error) {
 	}
 
 	index, _ := p.registry.poolIndex(poolName)
+
 	lease, err := p.leases.AcquireSize(pool, size)
 	if err != nil {
 		return Lease{}, err
@@ -303,6 +306,7 @@ func (p *PoolPartition) markReleasedLeasePoolDirty(lease Lease) {
 	if lease.record == nil {
 		return
 	}
+
 	if index, ok := p.registry.poolIndexForPool(lease.record.pool); ok {
 		p.markPoolActiveAndDirty(index)
 	}

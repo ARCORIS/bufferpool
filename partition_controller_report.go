@@ -178,22 +178,26 @@ func (c *partitionControllerCycleEvaluation) report(
 	trimResult PartitionTrimResult,
 ) PartitionControllerReport {
 	return PartitionControllerReport{
-		Status:            status,
-		Generation:        c.generation,
-		PolicyGeneration:  c.sample.PolicyGeneration,
-		Lifecycle:         lifecycle,
-		Sample:            c.sample,
-		Metrics:           c.metrics,
-		Window:            c.window,
-		Rates:             c.rates,
-		EWMA:              c.ewma,
-		Scores:            c.scores,
-		PoolScores:        copyPoolBudgetScoreReports(c.budgetPublication.PoolScores),
-		ClassScores:       partitionControllerClassScoreReports(c.budgetPublication),
-		Budget:            c.budget,
-		Pressure:          c.pressure,
-		TrimPlan:          c.trimPlan,
-		TrimResult:        trimResult,
+		Status:           status,
+		Generation:       c.generation,
+		PolicyGeneration: c.sample.PolicyGeneration,
+		Lifecycle:        lifecycle,
+
+		Sample:  c.sample,
+		Metrics: c.metrics,
+		Window:  c.window,
+		Rates:   c.rates,
+
+		EWMA:        c.ewma,
+		Scores:      c.scores,
+		PoolScores:  copyPoolBudgetScoreReports(c.budgetPublication.PoolScores),
+		ClassScores: partitionControllerClassScoreReports(c.budgetPublication),
+
+		Budget:     c.budget,
+		Pressure:   c.pressure,
+		TrimPlan:   c.trimPlan,
+		TrimResult: trimResult,
+
 		PoolBudgetTargets: c.poolBudgetTargets,
 		BudgetPublication: c.budgetPublication,
 	}

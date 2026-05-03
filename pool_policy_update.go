@@ -170,6 +170,7 @@ func (p *Pool) PublishPolicy(policy Policy) (PoolPolicyPublicationResult, error)
 	result.Published = true
 	result.RuntimePublished = true
 	result.PressurePreserved = p.currentRuntimeSnapshot().Pressure == runtime.Pressure
+
 	result.ClassBudgetPublication.Generation = generation
 	result.ClassBudgetPublication.Published = true
 
@@ -201,12 +202,14 @@ func newPoolPolicyPublicationResult(runtime *poolRuntimeSnapshot, candidate Poli
 	}
 
 	diff := classifyPolicyUpdate(previousPolicy, candidate)
+
 	return PoolPolicyPublicationResult{
 		PreviousGeneration: previousGeneration,
 		Contracted:         diff.Diagnostics.RetentionContracted,
-		Diff:               diff.Diagnostics,
-		PreviousPolicy:     previousPolicy,
-		Policy:             clonePoolPolicy(candidate),
+
+		Diff:           diff.Diagnostics,
+		PreviousPolicy: previousPolicy,
+		Policy:         clonePoolPolicy(candidate),
 	}
 }
 
@@ -258,10 +261,11 @@ func poolClassBudgetPublicationReportFromAllocation(
 	report classBudgetAllocationReport,
 ) PoolClassBudgetPublicationReport {
 	return PoolClassBudgetPublicationReport{
-		PoolName:      poolName,
-		Generation:    generation,
-		Allocation:    newBudgetAllocationDiagnostics(report.Allocation),
-		Targets:       append([]ClassBudgetTarget(nil), report.Targets...),
+		PoolName:   poolName,
+		Generation: generation,
+		Allocation: newBudgetAllocationDiagnostics(report.Allocation),
+		Targets:    append([]ClassBudgetTarget(nil), report.Targets...),
+
 		Published:     false,
 		FailureReason: "",
 	}

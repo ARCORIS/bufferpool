@@ -159,10 +159,12 @@ func (g *PoolGroup) PublishPolicy(policy PoolGroupPolicy) (PoolGroupPolicyPublic
 			result.FailureReason = policyUpdateFailureSkippedChild
 			return result, newError(ErrClosed, policyUpdateFailureSkippedChild)
 		}
+
 		result.FailureReason = policyUpdateFailureInvalid
 		if result.BudgetPublication.FailureReason == "" {
 			result.BudgetPublication.FailureReason = policyUpdateFailureInvalid
 		}
+
 		return result, newError(ErrInvalidPolicy, result.BudgetPublication.FailureReason)
 	}
 
@@ -208,10 +210,12 @@ func (g *PoolGroup) PublishPolicy(policy PoolGroupPolicy) (PoolGroupPolicyPublic
 				}
 				return result, newError(ErrInvalidPolicy, result.FailureReason)
 			}
+
 			result.FailureReason = policyUpdateFailureInvalid
 			if result.BudgetPublication.FailureReason == "" {
 				result.BudgetPublication.FailureReason = policyUpdateFailureInvalid
 			}
+
 			return result, newError(ErrInvalidPolicy, result.BudgetPublication.FailureReason)
 		}
 
@@ -272,12 +276,14 @@ func newPoolGroupPolicyPublicationResult(
 	}
 
 	diff := classifyGroupPolicyUpdate(previousPolicy, candidate)
+
 	return PoolGroupPolicyPublicationResult{
 		PreviousGeneration: previousGeneration,
 		Contracted:         diff.RetentionContracted,
-		Diff:               diff,
-		PreviousPolicy:     previousPolicy,
-		Policy:             candidate.Normalize(),
+
+		Diff:           diff,
+		PreviousPolicy: previousPolicy,
+		Policy:         candidate.Normalize(),
 	}
 }
 
@@ -366,10 +372,12 @@ func (g *PoolGroup) planGroupPolicyBudgetPublicationBatchLocked(
 		},
 		FailureReason: groupPolicyPublicationNoBudgetTarget,
 	}
+
 	batch := groupPolicyPartitionBudgetBatch{
 		plans:  make([]groupPolicyPartitionBudgetPlan, 0, g.registry.len()),
 		report: report,
 	}
+
 	if !groupPolicyHasRetainedTarget(policy) {
 		return batch, nil
 	}

@@ -102,6 +102,7 @@ func (p PoolGroupPolicy) Validate() error {
 	if err := p.Budget.Validate(); err != nil {
 		return err
 	}
+
 	if err := p.Pressure.Validate(); err != nil {
 		return err
 	}

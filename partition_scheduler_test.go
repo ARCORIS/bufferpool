@@ -122,6 +122,7 @@ func TestPoolPartitionSchedulerRunsTick(t *testing.T) {
 	partition, ticker := newScheduledPartitionWithManualTicker(t, time.Second, "primary")
 
 	ticker.tick()
+
 	status := waitForPartitionSchedulerStatus(t, partition, func(status ControllerCycleStatusSnapshot) bool {
 		return status.Status == ControllerCycleStatusApplied
 	})
@@ -138,10 +139,13 @@ func TestPoolPartitionSchedulerUpdatesControllerStatus(t *testing.T) {
 	partition, ticker := newScheduledPartitionWithManualTicker(t, time.Second, "primary")
 
 	ticker.tick()
+
 	first := waitForPartitionSchedulerStatus(t, partition, func(status ControllerCycleStatusSnapshot) bool {
 		return status.Status == ControllerCycleStatusApplied
 	})
+
 	ticker.tick()
+
 	second := waitForPartitionSchedulerStatus(t, partition, func(status ControllerCycleStatusSnapshot) bool {
 		return status.Status == ControllerCycleStatusApplied &&
 			status.AttemptGeneration.After(first.AttemptGeneration)
@@ -159,6 +163,7 @@ func TestPoolPartitionSchedulerDoesNotRetainFullReport(t *testing.T) {
 	partition, ticker := newScheduledPartitionWithManualTicker(t, time.Second, "primary")
 
 	ticker.tick()
+
 	_ = waitForPartitionSchedulerStatus(t, partition, func(status ControllerCycleStatusSnapshot) bool {
 		return status.Status == ControllerCycleStatusApplied
 	})
@@ -199,10 +204,13 @@ func TestPoolPartitionSchedulerContinuesAfterTickFailure(t *testing.T) {
 	t.Cleanup(partition.stopControllerScheduler)
 
 	ticker.tick()
+
 	if got := requirePartitionSchedulerValue(t, ticks, "first scheduled failure"); got != 1 {
 		t.Fatalf("first scheduled tick = %d, want 1", got)
 	}
+
 	ticker.tick()
+
 	if got := requirePartitionSchedulerValue(t, ticks, "second scheduled failure"); got != 2 {
 		t.Fatalf("second scheduled tick = %d, want 2 after transient failure", got)
 	}
@@ -246,11 +254,14 @@ func TestPoolPartitionSchedulerRuntimeContinuesAfterSyntheticFailedTick(t *testi
 	t.Cleanup(partition.stopControllerScheduler)
 
 	ticker.tick()
+
 	first := requirePartitionSchedulerStatusValue(t, statuses, "first failed scheduled tick")
 	if first.Status != ControllerCycleStatusFailed {
 		t.Fatalf("first failed scheduled status = %+v, want Failed", first)
 	}
+
 	ticker.tick()
+
 	second := requirePartitionSchedulerStatusValue(t, statuses, "second failed scheduled tick")
 	if second.Status != ControllerCycleStatusFailed || attempts != 2 {
 		t.Fatalf("second failed scheduled status = %+v attempts=%d, want Failed after continuation", second, attempts)
@@ -273,6 +284,7 @@ func TestPoolPartitionSchedulerStopsAfterClosedTick(t *testing.T) {
 	}))
 
 	ticker.tick()
+
 	waitForPartitionSchedulerRuntimeStopped(t, partition, "closed partition tick")
 	assertManualControllerSchedulerTickerStopped(t, ticker)
 }
@@ -284,11 +296,13 @@ func TestPoolPartitionSchedulerCloseWhileIdle(t *testing.T) {
 	partition, ticker := newScheduledPartitionWithManualTicker(t, time.Second, "primary")
 
 	before := partition.ControllerStatus()
+
 	requirePartitionNoError(t, partition.Close())
 	ticker.tick()
 
 	assertPoolPartitionSchedulerStopped(t, partition, "closed partition")
 	assertManualControllerSchedulerTickerStopped(t, ticker)
+
 	if after := partition.ControllerStatus(); after != before {
 		t.Fatalf("controller status after close+manual ticker tick = %+v, want unchanged %+v", after, before)
 	}
@@ -330,6 +344,7 @@ func TestPoolPartitionSchedulerCloseWhileTickRunningDoesNotDeadlock(t *testing.T
 
 	partition.controller.mu.Lock()
 	ticker.tick()
+
 	waitForControllerCycleGate(t, "partition scheduler", partition.controller.cycleGate.isRunning)
 
 	closed := make(chan error, 1)
@@ -338,6 +353,7 @@ func TestPoolPartitionSchedulerCloseWhileTickRunningDoesNotDeadlock(t *testing.T
 	}()
 
 	partition.controller.mu.Unlock()
+
 	requirePartitionNoError(t, requirePartitionSchedulerError(t, closed, "Close while scheduled tick is running"))
 	if partition.controllerScheduler.isRunning() {
 		t.Fatal("scheduler still running after Close raced with scheduled tick")
@@ -356,6 +372,7 @@ func TestPoolPartitionSchedulerCloseWhileManualTickRunning(t *testing.T) {
 		var report PartitionControllerReport
 		manual <- partition.TickInto(&report)
 	}()
+
 	waitForControllerCycleGate(t, "manual partition tick", partition.controller.cycleGate.isRunning)
 
 	closed := make(chan error, 1)
@@ -364,6 +381,7 @@ func TestPoolPartitionSchedulerCloseWhileManualTickRunning(t *testing.T) {
 	}()
 
 	partition.controller.mu.Unlock()
+
 	requirePartitionNoError(t, requirePartitionSchedulerError(t, manual, "manual TickInto while Close waits"))
 	requirePartitionNoError(t, requirePartitionSchedulerError(t, closed, "Close while manual TickInto is running"))
 	assertPoolPartitionSchedulerStopped(t, partition, "closed partition")
@@ -377,6 +395,7 @@ func TestPoolPartitionSchedulerManualTickOverlap(t *testing.T) {
 
 	partition.controller.mu.Lock()
 	ticker.tick()
+
 	waitForControllerCycleGate(t, "partition scheduler", partition.controller.cycleGate.isRunning)
 
 	var report PartitionControllerReport
@@ -386,6 +405,7 @@ func TestPoolPartitionSchedulerManualTickOverlap(t *testing.T) {
 	}
 
 	partition.controller.mu.Unlock()
+
 	_ = waitForPartitionSchedulerStatus(t, partition, func(status ControllerCycleStatusSnapshot) bool {
 		return status.Status == ControllerCycleStatusApplied
 	})
@@ -400,6 +420,7 @@ func TestPoolPartitionSchedulerManualTickMayOverlapAndIsRejected(t *testing.T) {
 
 	partition.controller.mu.Lock()
 	ticker.tick()
+
 	waitForControllerCycleGate(t, "partition scheduler", partition.controller.cycleGate.isRunning)
 
 	var report PartitionControllerReport
@@ -409,6 +430,7 @@ func TestPoolPartitionSchedulerManualTickMayOverlapAndIsRejected(t *testing.T) {
 	}
 
 	partition.controller.mu.Unlock()
+
 	_ = waitForPartitionSchedulerStatus(t, partition, func(status ControllerCycleStatusSnapshot) bool {
 		return status.Status == ControllerCycleStatusApplied
 	})
@@ -577,9 +599,11 @@ func TestPoolPartitionSchedulerDoesNotRetainFullReports(t *testing.T) {
 	partition, ticker := newScheduledPartitionWithManualTicker(t, time.Second, "primary")
 
 	ticker.tick()
+
 	_ = waitForPartitionSchedulerStatus(t, partition, func(status ControllerCycleStatusSnapshot) bool {
 		return status.Status == ControllerCycleStatusApplied
 	})
+
 	assertPoolPartitionDoesNotHaveReportFields(t)
 }
 

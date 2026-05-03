@@ -32,6 +32,7 @@ func (g *PoolGroup) startCoordinatorScheduler(tickerFactory controllerSchedulerT
 	if !policy.Enabled {
 		return nil
 	}
+
 	return g.coordinatorScheduler.Start(controllerSchedulerStartInput{
 		Interval:      policy.TickInterval,
 		Tick:          g.schedulerTick,

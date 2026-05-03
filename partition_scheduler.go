@@ -32,6 +32,7 @@ func (p *PoolPartition) startControllerScheduler(tickerFactory controllerSchedul
 	if !policy.Enabled {
 		return nil
 	}
+
 	return p.controllerScheduler.Start(controllerSchedulerStartInput{
 		Interval:      policy.TickInterval,
 		Tick:          p.schedulerTick,

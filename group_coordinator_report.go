@@ -233,20 +233,24 @@ func (c *groupCoordinatorCycleEvaluation) report(
 	coordinatorGeneration Generation,
 ) PoolGroupCoordinatorReport {
 	return PoolGroupCoordinatorReport{
-		Status:                 status,
-		Generation:             c.generation,
-		CoordinatorGeneration:  coordinatorGeneration,
-		PolicyGeneration:       c.sample.PolicyGeneration,
-		PublishedGeneration:    decision.publishedGeneration,
-		Lifecycle:              lifecycle,
-		Sample:                 c.sample,
-		Metrics:                c.metrics,
-		Window:                 c.window,
-		Rates:                  c.rates,
-		Budget:                 c.budget,
-		Pressure:               c.pressure,
-		Scores:                 c.scores,
-		PartitionScores:        c.partitionScores,
+		Status:                status,
+		Generation:            c.generation,
+		CoordinatorGeneration: coordinatorGeneration,
+		PolicyGeneration:      c.sample.PolicyGeneration,
+		PublishedGeneration:   decision.publishedGeneration,
+		Lifecycle:             lifecycle,
+
+		Sample:  c.sample,
+		Metrics: c.metrics,
+		Window:  c.window,
+		Rates:   c.rates,
+
+		Budget:   c.budget,
+		Pressure: c.pressure,
+
+		Scores:          c.scores,
+		PartitionScores: c.partitionScores,
+
 		PartitionBudgetTargets: c.partitionBudgetTargets,
 		BudgetPublication:      budgetPublication,
 		SkippedPartitions:      c.skippedPartitions,

@@ -181,6 +181,7 @@ func newPoolGroup(config PoolGroupConfig, tickerFactory controllerSchedulerTicke
 	group.coordinator.init(normalized.Policy)
 	group.generation.Store(InitialGeneration)
 	group.publishRuntimeSnapshot(newGroupRuntimeSnapshot(InitialGeneration, normalized.Policy))
+
 	group.lifecycle.Activate()
 
 	if err := group.startCoordinatorScheduler(tickerFactory); err != nil {
@@ -269,6 +270,7 @@ func (g *PoolGroup) Acquire(poolName string, size int) (Lease, error) {
 	if !g.lifecycle.AllowsWork() {
 		return Lease{}, newError(ErrClosed, errGroupClosed)
 	}
+
 	location, ok := g.poolDirectory.location(poolName)
 	if !ok {
 		return Lease{}, newError(ErrInvalidOptions, errGroupPoolMissing+": "+poolName)
@@ -290,6 +292,7 @@ func (g *PoolGroup) AcquireSize(poolName string, size Size) (Lease, error) {
 	if !g.lifecycle.AllowsWork() {
 		return Lease{}, newError(ErrClosed, errGroupClosed)
 	}
+
 	location, ok := g.poolDirectory.location(poolName)
 	if !ok {
 		return Lease{}, newError(ErrInvalidOptions, errGroupPoolMissing+": "+poolName)
@@ -332,6 +335,7 @@ func (g *PoolGroup) AcquireFromPartition(partitionName string, poolName string, 
 	if !g.lifecycle.AllowsWork() {
 		return Lease{}, newError(ErrClosed, errGroupClosed)
 	}
+
 	partition, ok := g.registry.partition(partitionName)
 	if !ok {
 		return Lease{}, newError(ErrInvalidOptions, errGroupPartitionMissing+": "+partitionName)

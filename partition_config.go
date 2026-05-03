@@ -119,10 +119,12 @@ func (c PoolPartitionConfig) Validate() error {
 			multierr.AppendInto(&err, newError(ErrInvalidOptions, errPartitionConfigEmptyPoolName))
 			continue
 		}
+
 		if _, exists := seen[poolConfig.Name]; exists {
 			multierr.AppendInto(&err, newError(ErrInvalidOptions, errPartitionConfigDuplicatePool+": "+poolConfig.Name))
 			continue
 		}
+
 		seen[poolConfig.Name] = struct{}{}
 
 		normalizedPool := poolConfig.Config.Normalize()
@@ -130,6 +132,7 @@ func (c PoolPartitionConfig) Validate() error {
 			multierr.AppendInto(&err, wrapError(ErrInvalidOptions, poolErr, errPartitionConfigInvalidPool+": "+poolConfig.Name))
 			continue
 		}
+
 		if supportErr := validatePoolSupportedPolicy(normalizedPool.Policy, poolConstructionModePartitionOwned); supportErr != nil {
 			multierr.AppendInto(&err, wrapError(ErrInvalidOptions, supportErr, errPartitionConfigInvalidPool+": "+poolConfig.Name))
 		}
@@ -152,6 +155,7 @@ func (p PartitionPoolConfig) Normalize() PartitionPoolConfig {
 	if normalized.Name != "" && isPoolConfigNameUnset(poolConfig.Name) {
 		poolConfig.Name = normalized.Name
 	}
+
 	normalized.Config = poolConfig.Normalize()
 
 	return normalized

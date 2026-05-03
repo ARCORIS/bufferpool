@@ -199,6 +199,7 @@ func newPool(config PoolConfig, mode poolConstructionMode) (*Pool, error) {
 
 	table := newClassTable(normalized.Policy.Classes.Sizes)
 	classes := newPoolClassStates(table, normalized.Policy)
+
 	selectors, err := newPoolShardSelectors(len(classes), normalized.Policy.Shards.Selection)
 	if err != nil {
 		return nil, err
@@ -218,6 +219,7 @@ func newPool(config PoolConfig, mode poolConstructionMode) (*Pool, error) {
 
 	pool.publishRuntimeSnapshot(newPoolRuntimeSnapshot(InitialGeneration, normalized.Policy))
 	pool.publishInitialBudgets()
+
 	pool.lifecycle.Activate()
 
 	return pool, nil

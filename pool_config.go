@@ -211,11 +211,9 @@ func (c PoolConfig) Validate() error {
 	if !isKnownPoolPolicyValidationMode(normalized.PolicyValidation) {
 		multierr.AppendInto(&err, newError(ErrInvalidOptions, errPoolConfigInvalidPolicyValidationMode))
 	}
-
 	if !isKnownPoolCloseMode(normalized.CloseMode) {
 		multierr.AppendInto(&err, newError(ErrInvalidOptions, errPoolConfigInvalidCloseMode))
 	}
-
 	if !isKnownPoolClosedOperationMode(normalized.ClosedOperations) {
 		multierr.AppendInto(&err, newError(ErrInvalidOptions, errPoolConfigInvalidClosedOperationMode))
 	}

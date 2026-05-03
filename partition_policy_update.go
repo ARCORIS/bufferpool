@@ -225,12 +225,14 @@ func newPoolPartitionPolicyPublicationResult(
 	}
 
 	diff := classifyPartitionPolicyUpdate(previousPolicy, candidate)
+
 	return PoolPartitionPolicyPublicationResult{
 		PreviousGeneration: previousGeneration,
 		Contracted:         diff.RetentionContracted,
-		Diff:               diff,
-		PreviousPolicy:     previousPolicy,
-		Policy:             candidate.Normalize(),
+
+		Diff:           diff,
+		PreviousPolicy: previousPolicy,
+		Policy:         candidate.Normalize(),
 	}
 }
 
@@ -324,10 +326,12 @@ func (p *PoolPartition) planPartitionPolicyBudgetBatchLocked(
 		},
 		FailureReason: partitionPolicyPublicationNoBudgetTarget,
 	}
+
 	batch := plannedPoolBudgetBatch{
 		plans:  make([]plannedPoolBudget, 0, len(p.registry.entries)),
 		report: report,
 	}
+
 	if !partitionPolicyHasRetainedTarget(policy) {
 		return batch, nil
 	}
@@ -413,9 +417,11 @@ func classifyPartitionPolicyUpdate(previous PartitionPolicy, next PartitionPolic
 		PressureChanged:     previous.Pressure != next.Pressure,
 		TrimChanged:         previous.Trim != next.Trim,
 	}
+
 	diagnostics.NeedsTrim = partitionPolicyContractsRetainedTarget(previous, next) &&
 		next.Trim.Enabled &&
 		next.Trim.TrimOnPolicyShrink
+
 	return diagnostics
 }
 

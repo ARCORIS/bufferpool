@@ -104,9 +104,11 @@ func (r *controllerSchedulerRuntime) Start(input controllerSchedulerStartInput) 
 	if input.Interval <= 0 {
 		return newError(ErrInvalidOptions, errControllerSchedulerInvalidInterval)
 	}
+
 	if input.Tick == nil {
 		return newError(ErrInvalidOptions, errControllerSchedulerNilTick)
 	}
+
 	tickerFactory := input.TickerFactory
 	if tickerFactory == nil {
 		tickerFactory = newControllerSchedulerTicker
@@ -126,6 +128,7 @@ func (r *controllerSchedulerRuntime) Start(input controllerSchedulerStartInput) 
 
 	stop := make(chan struct{})
 	done := make(chan struct{})
+
 	r.running = true
 	r.stopping = false
 	r.stop = stop
