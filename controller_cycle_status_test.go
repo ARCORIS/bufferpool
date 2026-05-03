@@ -131,14 +131,14 @@ func TestPoolPartitionTickBudgetPublicationErrorStatusFailed(t *testing.T) {
 }
 
 func TestPoolPartitionTickBudgetPublicationErrorReturnsError(t *testing.T) {
-	_, _, err := runPartitionTickBudgetPublicationError(t)
+	_, _, err := runPartitionTickWithClosedPoolBudgetPublication(t)
 	if !errors.Is(err, ErrClosed) {
 		t.Fatalf("TickInto error = %v, want ErrClosed", err)
 	}
 }
 
 func TestPoolPartitionTickBudgetPublicationErrorDoesNotCommitControllerState(t *testing.T) {
-	partition, report, err := runPartitionTickBudgetPublicationError(t)
+	partition, report, err := runPartitionTickWithClosedPoolBudgetPublication(t)
 	requirePartitionErrorIs(t, err, ErrClosed)
 
 	if partition.controller.hasPreviousSample {
@@ -153,7 +153,7 @@ func TestPoolPartitionTickBudgetPublicationErrorDoesNotCommitControllerState(t *
 }
 
 func TestPoolPartitionTickBudgetPublicationErrorDoesNotExecuteTrim(t *testing.T) {
-	_, report, err := runPartitionTickBudgetPublicationError(t)
+	_, report, err := runPartitionTickWithClosedPoolBudgetPublication(t)
 	requirePartitionErrorIs(t, err, ErrClosed)
 
 	if report.TrimResult.Attempted {
@@ -162,7 +162,7 @@ func TestPoolPartitionTickBudgetPublicationErrorDoesNotExecuteTrim(t *testing.T)
 }
 
 func TestPoolPartitionTickBudgetPublicationErrorUsesStableReason(t *testing.T) {
-	_, report, err := runPartitionTickBudgetPublicationError(t)
+	_, report, err := runPartitionTickWithClosedPoolBudgetPublication(t)
 	requirePartitionErrorIs(t, err, ErrClosed)
 
 	if report.BudgetPublication.FailureReason != controllerCycleReasonClosed {
@@ -174,7 +174,7 @@ func TestPoolPartitionTickBudgetPublicationErrorUsesStableReason(t *testing.T) {
 }
 
 func TestPoolPartitionTickBudgetPublicationErrorReportKeepsDiagnostics(t *testing.T) {
-	_, report, err := runPartitionTickBudgetPublicationError(t)
+	_, report, err := runPartitionTickWithClosedPoolBudgetPublication(t)
 	requirePartitionErrorIs(t, err, ErrClosed)
 
 	if report.Generation.IsZero() || report.PolicyGeneration.IsZero() {
@@ -246,7 +246,7 @@ func TestPoolPartitionTickRejectsOverlap(t *testing.T) {
 		var report PartitionControllerReport
 		done <- partition.TickInto(&report)
 	}()
-	waitForControllerCycleGate(t, "partition", partition.controller.cycleGate.isRunning)
+	waitForControllerCycleGateRunning(t, "partition", partition.controller.cycleGate.isRunning)
 
 	var overlap PartitionControllerReport
 	requirePartitionNoError(t, partition.TickInto(&overlap))
@@ -267,7 +267,7 @@ func TestPoolPartitionTickOverlapDoesNotCommitState(t *testing.T) {
 		var report PartitionControllerReport
 		done <- partition.TickInto(&report)
 	}()
-	waitForControllerCycleGate(t, "partition", partition.controller.cycleGate.isRunning)
+	waitForControllerCycleGateRunning(t, "partition", partition.controller.cycleGate.isRunning)
 
 	beforeGeneration := partition.generation.Load()
 	var overlap PartitionControllerReport
@@ -475,7 +475,7 @@ func TestPoolGroupTickRejectsOverlap(t *testing.T) {
 		var report PoolGroupCoordinatorReport
 		done <- group.TickInto(&report)
 	}()
-	waitForControllerCycleGate(t, "group", group.coordinator.cycleGate.isRunning)
+	waitForControllerCycleGateRunning(t, "group", group.coordinator.cycleGate.isRunning)
 
 	var overlap PoolGroupCoordinatorReport
 	requireGroupNoError(t, group.TickInto(&overlap))
@@ -496,7 +496,7 @@ func TestPoolGroupTickOverlapDoesNotCommitState(t *testing.T) {
 		var report PoolGroupCoordinatorReport
 		done <- group.TickInto(&report)
 	}()
-	waitForControllerCycleGate(t, "group", group.coordinator.cycleGate.isRunning)
+	waitForControllerCycleGateRunning(t, "group", group.coordinator.cycleGate.isRunning)
 
 	beforeGeneration := group.generation.Load()
 	var overlap PoolGroupCoordinatorReport
@@ -641,7 +641,7 @@ func TestControllerStatusDoesNotUseRawErrorText(t *testing.T) {
 }
 
 func TestBudgetPublicationReasonsDoNotUseRawErrorTextOnKnownErrorPaths(t *testing.T) {
-	_, partitionReport, partitionErr := runPartitionTickBudgetPublicationError(t)
+	_, partitionReport, partitionErr := runPartitionTickWithClosedPoolBudgetPublication(t)
 	requirePartitionErrorIs(t, partitionErr, ErrClosed)
 	if partitionReport.BudgetPublication.FailureReason == partitionErr.Error() {
 		t.Fatalf("partition budget reason exposed raw error: %q", partitionReport.BudgetPublication.FailureReason)
@@ -661,7 +661,7 @@ func TestGroupSkippedPartitionReasonStable(t *testing.T) {
 }
 
 func TestPartitionPublicationReasonStable(t *testing.T) {
-	_, report, err := runPartitionTickBudgetPublicationError(t)
+	_, report, err := runPartitionTickWithClosedPoolBudgetPublication(t)
 	requirePartitionErrorIs(t, err, ErrClosed)
 	if report.BudgetPublication.FailureReason != controllerCycleReasonClosed {
 		t.Fatalf("partition FailureReason = %q, want %q", report.BudgetPublication.FailureReason, controllerCycleReasonClosed)
@@ -678,7 +678,7 @@ func TestPoolPartitionTickReportStatusMatchesRetainedStatusApplied(t *testing.T)
 }
 
 func TestPoolPartitionTickReportStatusMatchesRetainedStatusFailed(t *testing.T) {
-	partition, report, err := runPartitionTickBudgetPublicationError(t)
+	partition, report, err := runPartitionTickWithClosedPoolBudgetPublication(t)
 	requirePartitionErrorIs(t, err, ErrClosed)
 
 	assertControllerStatusMatchesReport(t, partition.ControllerStatus(), report.Status)
@@ -697,7 +697,7 @@ func TestControllerCycleStatusStoreReportStatusMatchesRetainedStatusUnpublished(
 }
 
 func TestPoolPartitionTickReportStatusMatchesRetainedStatusAlreadyRunning(t *testing.T) {
-	partition, report := runPartitionTickOverlapReport(t)
+	partition, report := runPartitionTickWithForcedOverlap(t)
 
 	assertControllerStatusMatchesReport(t, partition.ControllerStatus(), report.Status)
 }
@@ -727,7 +727,7 @@ func TestPoolGroupTickReportStatusMatchesRetainedStatusUnpublished(t *testing.T)
 }
 
 func TestPoolGroupTickReportStatusMatchesRetainedStatusAlreadyRunning(t *testing.T) {
-	group, report := runGroupTickOverlapReport(t)
+	group, report := runGroupTickWithForcedOverlap(t)
 
 	assertControllerStatusMatchesReport(t, group.ControllerStatus(), report.Status)
 }
@@ -785,8 +785,10 @@ func TestControllerCycleStatusStoreSequenceOverlapPreservesCounters(t *testing.T
 
 func TestPoolPartitionControllerStatusSequenceNilNoOp(t *testing.T) {
 	partition := testNewPoolPartition(t, "primary")
+
 	var report PartitionControllerReport
 	requirePartitionNoError(t, partition.TickInto(&report))
+
 	beforeStatus := partition.ControllerStatus()
 	beforeGeneration := partition.generation.Load()
 
@@ -800,8 +802,10 @@ func TestPoolPartitionControllerStatusSequenceNilNoOp(t *testing.T) {
 
 func TestPoolGroupControllerStatusReportsSkippedAndAppliedPaths(t *testing.T) {
 	group := testNewPoolGroup(t, "alpha")
+
 	var skipped PoolGroupCoordinatorReport
 	requireGroupNoError(t, group.TickInto(&skipped))
+
 	var skippedAgain PoolGroupCoordinatorReport
 	requireGroupNoError(t, group.TickInto(&skippedAgain))
 
@@ -809,6 +813,7 @@ func TestPoolGroupControllerStatusReportsSkippedAndAppliedPaths(t *testing.T) {
 	// streak above intentionally uses a no-budget group. This test covers both
 	// owner-level paths without pretending they form one same-owner sequence.
 	appliedGroup := testNewBudgetedPoolGroup(t, 1*MiB, "alpha", "beta")
+
 	var applied PoolGroupCoordinatorReport
 	requireGroupNoError(t, appliedGroup.TickInto(&applied))
 
@@ -856,8 +861,10 @@ func TestControllerCycleStatusStoreSequenceOverlapPreservesUnpublishedCounters(t
 
 func TestPoolGroupControllerStatusSequenceNilNoOp(t *testing.T) {
 	group := testNewPoolGroup(t, "alpha")
+
 	var report PoolGroupCoordinatorReport
 	requireGroupNoError(t, group.TickInto(&report))
+
 	beforeStatus := group.ControllerStatus()
 	beforeGeneration := group.generation.Load()
 
@@ -924,7 +931,7 @@ func TestPoolGroupControllerStatusUnaffectedByReportMutation(t *testing.T) {
 }
 
 func TestPoolPartitionTickOverlapDoesNotAdvanceOwnerGeneration(t *testing.T) {
-	partition, report, beforeOwner, _, _ := runPartitionTickOverlapReportWithState(t)
+	partition, report, beforeOwner, _, _ := runPartitionTickWithForcedOverlapState(t)
 
 	assertControllerCycleStatus(t, report.Status, ControllerCycleStatusAlreadyRunning, NoGeneration, NoGeneration, controllerCycleReasonAlreadyRunning)
 	if got := partition.generation.Load(); got != beforeOwner {
@@ -933,7 +940,7 @@ func TestPoolPartitionTickOverlapDoesNotAdvanceOwnerGeneration(t *testing.T) {
 }
 
 func TestPoolPartitionTickOverlapDoesNotAdvanceControllerGeneration(t *testing.T) {
-	partition, _, _, beforeController, _ := runPartitionTickOverlapReportWithState(t)
+	partition, _, _, beforeController, _ := runPartitionTickWithForcedOverlapState(t)
 
 	if got := partition.controller.generation.Load(); got != beforeController {
 		t.Fatalf("controller generation = %s, want unchanged %s", got, beforeController)
@@ -941,7 +948,7 @@ func TestPoolPartitionTickOverlapDoesNotAdvanceControllerGeneration(t *testing.T
 }
 
 func TestPoolPartitionTickOverlapDoesNotCommitPreviousSample(t *testing.T) {
-	partition, _, _, _, beforeHasPrevious := runPartitionTickOverlapReportWithState(t)
+	partition, _, _, _, beforeHasPrevious := runPartitionTickWithForcedOverlapState(t)
 
 	if partition.controller.hasPreviousSample != beforeHasPrevious {
 		t.Fatalf("hasPreviousSample = %v, want %v", partition.controller.hasPreviousSample, beforeHasPrevious)
@@ -949,7 +956,7 @@ func TestPoolPartitionTickOverlapDoesNotCommitPreviousSample(t *testing.T) {
 }
 
 func TestPoolPartitionTickOverlapDoesNotPublishBudgetOrTrim(t *testing.T) {
-	_, report, _, _, _ := runPartitionTickOverlapReportWithState(t)
+	_, report, _, _, _ := runPartitionTickWithForcedOverlapState(t)
 
 	if len(report.PoolBudgetTargets) != 0 || report.BudgetPublication.Published || report.TrimResult.Attempted {
 		t.Fatalf("overlap report = %+v, want no budget publication or trim", report)
@@ -957,7 +964,7 @@ func TestPoolPartitionTickOverlapDoesNotPublishBudgetOrTrim(t *testing.T) {
 }
 
 func TestPoolGroupTickOverlapDoesNotAdvanceOwnerGeneration(t *testing.T) {
-	group, report, beforeOwner, _, _ := runGroupTickOverlapReportWithState(t)
+	group, report, beforeOwner, _, _ := runGroupTickWithForcedOverlapState(t)
 
 	assertControllerCycleStatus(t, report.Status, ControllerCycleStatusAlreadyRunning, NoGeneration, NoGeneration, controllerCycleReasonAlreadyRunning)
 	if got := group.generation.Load(); got != beforeOwner {
@@ -966,7 +973,7 @@ func TestPoolGroupTickOverlapDoesNotAdvanceOwnerGeneration(t *testing.T) {
 }
 
 func TestPoolGroupTickOverlapDoesNotAdvanceCoordinatorGeneration(t *testing.T) {
-	group, _, _, beforeCoordinator, _ := runGroupTickOverlapReportWithState(t)
+	group, _, _, beforeCoordinator, _ := runGroupTickWithForcedOverlapState(t)
 
 	if got := group.coordinator.generation.Load(); got != beforeCoordinator {
 		t.Fatalf("coordinator generation = %s, want unchanged %s", got, beforeCoordinator)
@@ -974,7 +981,7 @@ func TestPoolGroupTickOverlapDoesNotAdvanceCoordinatorGeneration(t *testing.T) {
 }
 
 func TestPoolGroupTickOverlapDoesNotCommitPreviousSample(t *testing.T) {
-	group, _, _, _, beforeHasPrevious := runGroupTickOverlapReportWithState(t)
+	group, _, _, _, beforeHasPrevious := runGroupTickWithForcedOverlapState(t)
 
 	if group.coordinator.hasPreviousSample != beforeHasPrevious {
 		t.Fatalf("hasPreviousSample = %v, want %v", group.coordinator.hasPreviousSample, beforeHasPrevious)
@@ -982,7 +989,7 @@ func TestPoolGroupTickOverlapDoesNotCommitPreviousSample(t *testing.T) {
 }
 
 func TestPoolGroupTickOverlapDoesNotPublishBudget(t *testing.T) {
-	_, report, _, _, _ := runGroupTickOverlapReportWithState(t)
+	_, report, _, _, _ := runGroupTickWithForcedOverlapState(t)
 
 	if len(report.PartitionBudgetTargets) != 0 || report.BudgetPublication.Published {
 		t.Fatalf("overlap report = %+v, want no budget publication", report)
@@ -1092,14 +1099,14 @@ func TestControllerCycleBudgetPublicationFailureReasonDoesNotExposeRawError(t *t
 }
 
 func TestControllerCycleBudgetPublicationFailureReasonPreservesReturnedError(t *testing.T) {
-	_, _, err := runPartitionTickBudgetPublicationError(t)
+	_, _, err := runPartitionTickWithClosedPoolBudgetPublication(t)
 	if !errors.Is(err, ErrClosed) {
 		t.Fatalf("returned error = %v, want errors.Is ErrClosed", err)
 	}
 }
 
 func TestPoolPartitionBudgetPublicationFailureReasonStable(t *testing.T) {
-	_, report, err := runPartitionTickBudgetPublicationError(t)
+	_, report, err := runPartitionTickWithClosedPoolBudgetPublication(t)
 	requirePartitionErrorIs(t, err, ErrClosed)
 
 	if report.BudgetPublication.FailureReason != controllerCycleReasonClosed {
@@ -1160,7 +1167,7 @@ func assertControllerStatusDoesNotExposeRawErrorText(t *testing.T) {
 	}
 }
 
-func runPartitionTickBudgetPublicationError(t *testing.T) (*PoolPartition, PartitionControllerReport, error) {
+func runPartitionTickWithClosedPoolBudgetPublication(t *testing.T) (*PoolPartition, PartitionControllerReport, error) {
 	t.Helper()
 
 	partition := testPartitionControllerScorePartition(t, "primary")
@@ -1190,13 +1197,13 @@ func runGroupTickUnpublishedByClosedChild(t *testing.T) (*PoolGroup, PoolGroupCo
 	return group, report
 }
 
-func runPartitionTickOverlapReport(t *testing.T) (*PoolPartition, PartitionControllerReport) {
+func runPartitionTickWithForcedOverlap(t *testing.T) (*PoolPartition, PartitionControllerReport) {
 	t.Helper()
-	partition, report, _, _, _ := runPartitionTickOverlapReportWithState(t)
+	partition, report, _, _, _ := runPartitionTickWithForcedOverlapState(t)
 	return partition, report
 }
 
-func runPartitionTickOverlapReportWithState(t *testing.T) (*PoolPartition, PartitionControllerReport, Generation, Generation, bool) {
+func runPartitionTickWithForcedOverlapState(t *testing.T) (*PoolPartition, PartitionControllerReport, Generation, Generation, bool) {
 	t.Helper()
 
 	partition := testNewPoolPartition(t, "primary")
@@ -1212,13 +1219,13 @@ func runPartitionTickOverlapReportWithState(t *testing.T) (*PoolPartition, Parti
 	return partition, overlap, beforeOwner, beforeController, beforeHasPrevious
 }
 
-func runGroupTickOverlapReport(t *testing.T) (*PoolGroup, PoolGroupCoordinatorReport) {
+func runGroupTickWithForcedOverlap(t *testing.T) (*PoolGroup, PoolGroupCoordinatorReport) {
 	t.Helper()
-	group, report, _, _, _ := runGroupTickOverlapReportWithState(t)
+	group, report, _, _, _ := runGroupTickWithForcedOverlapState(t)
 	return group, report
 }
 
-func runGroupTickOverlapReportWithState(t *testing.T) (*PoolGroup, PoolGroupCoordinatorReport, Generation, Generation, bool) {
+func runGroupTickWithForcedOverlapState(t *testing.T) (*PoolGroup, PoolGroupCoordinatorReport, Generation, Generation, bool) {
 	t.Helper()
 
 	group := testNewPoolGroup(t, "alpha")
@@ -1234,7 +1241,7 @@ func runGroupTickOverlapReportWithState(t *testing.T) (*PoolGroup, PoolGroupCoor
 	return group, overlap, beforeOwner, beforeCoordinator, beforeHasPrevious
 }
 
-func waitForControllerCycleGate(t *testing.T, name string, running func() bool) {
+func waitForControllerCycleGateRunning(t *testing.T, name string, running func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for !running() {

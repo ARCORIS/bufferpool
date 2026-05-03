@@ -345,7 +345,7 @@ func TestPoolGroupSchedulerCloseWhileTickRunningDoesNotDeadlock(t *testing.T) {
 	group.coordinator.mu.Lock()
 	ticker.tick()
 
-	waitForControllerCycleGate(t, "group scheduler", group.coordinator.cycleGate.isRunning)
+	waitForControllerCycleGateRunning(t, "group scheduler", group.coordinator.cycleGate.isRunning)
 
 	closed := make(chan error, 1)
 	go func() {
@@ -373,7 +373,7 @@ func TestPoolGroupSchedulerCloseWhileManualTickRunning(t *testing.T) {
 		manual <- group.TickInto(&report)
 	}()
 
-	waitForControllerCycleGate(t, "manual group tick", group.coordinator.cycleGate.isRunning)
+	waitForControllerCycleGateRunning(t, "manual group tick", group.coordinator.cycleGate.isRunning)
 
 	closed := make(chan error, 1)
 	go func() {
@@ -396,7 +396,7 @@ func TestPoolGroupSchedulerManualTickOverlap(t *testing.T) {
 	group.coordinator.mu.Lock()
 	ticker.tick()
 
-	waitForControllerCycleGate(t, "group scheduler", group.coordinator.cycleGate.isRunning)
+	waitForControllerCycleGateRunning(t, "group scheduler", group.coordinator.cycleGate.isRunning)
 
 	var report PoolGroupCoordinatorReport
 	requireGroupNoError(t, group.TickInto(&report))
@@ -421,7 +421,7 @@ func TestPoolGroupSchedulerManualTickMayOverlapAndIsRejected(t *testing.T) {
 	group.coordinator.mu.Lock()
 	ticker.tick()
 
-	waitForControllerCycleGate(t, "group scheduler", group.coordinator.cycleGate.isRunning)
+	waitForControllerCycleGateRunning(t, "group scheduler", group.coordinator.cycleGate.isRunning)
 
 	var report PoolGroupCoordinatorReport
 	requireGroupNoError(t, group.TickInto(&report))

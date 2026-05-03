@@ -36,6 +36,7 @@ func TestPoolGroupPublishPolicyEndToEndContraction(t *testing.T) {
 
 	result, err := group.PublishPolicy(groupPolicyUpdatePolicy(KiB))
 	requireGroupNoError(t, err)
+
 	if !result.Published || !result.BudgetPublication.Published {
 		t.Fatalf("PublishPolicy() = %+v, want group-to-partition budget publication", result)
 	}
@@ -44,11 +45,13 @@ func TestPoolGroupPublishPolicyEndToEndContraction(t *testing.T) {
 	}
 
 	tickAllGroupPartitions(t, group)
+
 	for _, partitionName := range group.PartitionNames() {
 		partition, ok := group.partition(partitionName)
 		if !ok {
 			t.Fatalf("partition %q missing", partitionName)
 		}
+
 		snapshot := partition.Snapshot()
 		if snapshot.Policy.Budget.MaxRetainedBytes > SizeFromBytes(512) {
 			t.Fatalf("%s retained budget = %s, want <= 512 B", partitionName, snapshot.Policy.Budget.MaxRetainedBytes)
@@ -77,6 +80,7 @@ func TestPoolGroupPublishPolicyEndToEndContraction(t *testing.T) {
 	lease, err := group.Acquire("alpha-pool", 300)
 	requireGroupNoError(t, err)
 	requireGroupNoError(t, group.Release(lease, lease.Buffer()))
+
 	retainedAfter := alphaPool.Metrics().CurrentRetainedBytes
 	if retainedAfter > retainedBefore {
 		t.Fatalf("future return grew retained bytes after contraction: before=%d after=%d", retainedBefore, retainedAfter)
@@ -104,8 +108,10 @@ func TestPolicyContractionLateReleaseCompletesOwnership(t *testing.T) {
 	partition := newPartitionPolicyUpdatePartition(t, "alpha")
 	lease, err := partition.Acquire("alpha", 900)
 	requirePartitionNoError(t, err)
+
 	result, err := partition.PublishPolicy(partitionPolicyUpdatePolicy(SizeFromBytes(512), false))
 	requirePartitionNoError(t, err)
+
 	if !result.Published || !result.Contracted {
 		t.Fatalf("PublishPolicy() = %+v, want contracted publication", result)
 	}

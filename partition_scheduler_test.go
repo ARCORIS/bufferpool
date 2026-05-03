@@ -345,7 +345,7 @@ func TestPoolPartitionSchedulerCloseWhileTickRunningDoesNotDeadlock(t *testing.T
 	partition.controller.mu.Lock()
 	ticker.tick()
 
-	waitForControllerCycleGate(t, "partition scheduler", partition.controller.cycleGate.isRunning)
+	waitForControllerCycleGateRunning(t, "partition scheduler", partition.controller.cycleGate.isRunning)
 
 	closed := make(chan error, 1)
 	go func() {
@@ -373,7 +373,7 @@ func TestPoolPartitionSchedulerCloseWhileManualTickRunning(t *testing.T) {
 		manual <- partition.TickInto(&report)
 	}()
 
-	waitForControllerCycleGate(t, "manual partition tick", partition.controller.cycleGate.isRunning)
+	waitForControllerCycleGateRunning(t, "manual partition tick", partition.controller.cycleGate.isRunning)
 
 	closed := make(chan error, 1)
 	go func() {
@@ -396,7 +396,7 @@ func TestPoolPartitionSchedulerManualTickOverlap(t *testing.T) {
 	partition.controller.mu.Lock()
 	ticker.tick()
 
-	waitForControllerCycleGate(t, "partition scheduler", partition.controller.cycleGate.isRunning)
+	waitForControllerCycleGateRunning(t, "partition scheduler", partition.controller.cycleGate.isRunning)
 
 	var report PartitionControllerReport
 	requirePartitionNoError(t, partition.TickInto(&report))
@@ -421,7 +421,7 @@ func TestPoolPartitionSchedulerManualTickMayOverlapAndIsRejected(t *testing.T) {
 	partition.controller.mu.Lock()
 	ticker.tick()
 
-	waitForControllerCycleGate(t, "partition scheduler", partition.controller.cycleGate.isRunning)
+	waitForControllerCycleGateRunning(t, "partition scheduler", partition.controller.cycleGate.isRunning)
 
 	var report PartitionControllerReport
 	requirePartitionNoError(t, partition.TickInto(&report))

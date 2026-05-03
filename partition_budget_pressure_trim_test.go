@@ -91,17 +91,22 @@ func TestPoolPartitionBudgetUsesCurrentSample(t *testing.T) {
 
 // TestPartitionPressurePolicyValidateAndSnapshot verifies threshold validation and mapping.
 func TestPartitionPressurePolicyValidateAndSnapshot(t *testing.T) {
-	if err := (PartitionPressurePolicy{Enabled: true}).Validate(); !errors.Is(err, ErrInvalidPolicy) {
-		t.Fatalf("enabled pressure without thresholds error = %v, want ErrInvalidPolicy", err)
+	invalidPolicies := []struct {
+		name   string
+		policy PartitionPressurePolicy
+	}{
+		{name: "enabled without thresholds", policy: PartitionPressurePolicy{Enabled: true}},
+		{name: "inverted medium/high", policy: PartitionPressurePolicy{Enabled: true, MediumOwnedBytes: 2 * MiB, HighOwnedBytes: MiB}},
+		{name: "inverted medium/critical", policy: PartitionPressurePolicy{Enabled: true, MediumOwnedBytes: 2 * MiB, CriticalOwnedBytes: MiB}},
+		{name: "inverted high/critical", policy: PartitionPressurePolicy{Enabled: true, HighOwnedBytes: 2 * MiB, CriticalOwnedBytes: MiB}},
 	}
-	if err := (PartitionPressurePolicy{Enabled: true, MediumOwnedBytes: 2 * MiB, HighOwnedBytes: MiB}).Validate(); !errors.Is(err, ErrInvalidPolicy) {
-		t.Fatalf("inverted medium/high pressure thresholds error = %v, want ErrInvalidPolicy", err)
-	}
-	if err := (PartitionPressurePolicy{Enabled: true, MediumOwnedBytes: 2 * MiB, CriticalOwnedBytes: MiB}).Validate(); !errors.Is(err, ErrInvalidPolicy) {
-		t.Fatalf("inverted medium/critical pressure thresholds error = %v, want ErrInvalidPolicy", err)
-	}
-	if err := (PartitionPressurePolicy{Enabled: true, HighOwnedBytes: 2 * MiB, CriticalOwnedBytes: MiB}).Validate(); !errors.Is(err, ErrInvalidPolicy) {
-		t.Fatalf("inverted pressure thresholds error = %v, want ErrInvalidPolicy", err)
+
+	for _, tt := range invalidPolicies {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := tt.policy.Validate(); !errors.Is(err, ErrInvalidPolicy) {
+				t.Fatalf("Validate() error = %v, want ErrInvalidPolicy", err)
+			}
+		})
 	}
 
 	policy := PartitionPressurePolicy{Enabled: true, MediumOwnedBytes: 50, HighOwnedBytes: 100, CriticalOwnedBytes: 200}
@@ -157,6 +162,7 @@ func TestPartitionPressurePolicyPartialThresholds(t *testing.T) {
 func TestPartitionTrimPolicyValidateNormalizeAndPlan(t *testing.T) {
 	policy := PartitionTrimPolicy{Enabled: true, MaxBytesPerCycle: 4 * KiB}
 	normalized := policy.Normalize()
+
 	if normalized.MaxPoolsPerCycle != defaultPartitionTrimMaxPoolsPerCycle {
 		t.Fatalf("MaxPoolsPerCycle = %d, want %d", normalized.MaxPoolsPerCycle, defaultPartitionTrimMaxPoolsPerCycle)
 	}
@@ -176,6 +182,7 @@ func TestPartitionTrimPolicyValidateNormalizeAndPlan(t *testing.T) {
 
 	pressure := PartitionPressureSnapshot{Enabled: true, Level: PressureLevelHigh}
 	plan := newPartitionTrimPlan(PartitionTrimPolicy{Enabled: true, MaxPoolsPerCycle: 2, MaxBytesPerCycle: 8 * KiB, TrimOnPressure: true}, pressure, PoolPartitionSample{PoolCount: 3})
+
 	if !plan.Enabled || plan.Reason != "pressure" || plan.CandidatePools != 3 {
 		t.Fatalf("pressure trim plan = %+v", plan)
 	}

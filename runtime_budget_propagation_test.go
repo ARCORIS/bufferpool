@@ -32,6 +32,7 @@ func TestPoolPartitionApplyPoolBudgetTargetsUpdatesOwnedPool(t *testing.T) {
 
 	partition.markDirtyProcessed()
 	beforeDirtyGeneration := partition.activeRegistry.generationSnapshot()
+
 	err := partition.applyPoolBudgetTargets([]PoolBudgetTarget{
 		{
 			Generation: Generation(80),
@@ -100,6 +101,7 @@ func TestPoolPartitionApplyPoolBudgetTargetsRejectsMissingPoolWithoutPartialMuta
 	if !ok {
 		t.Fatal("PoolSnapshot(primary) not found")
 	}
+
 	err := partition.applyPoolBudgetTargets([]PoolBudgetTarget{
 		{
 			Generation: Generation(82),
@@ -218,6 +220,7 @@ func TestApplyPoolBudgetTargetsRejectsInfeasibleWithoutPartialMutation(t *testin
 
 	beforePrimary, _ := partition.PoolSnapshot("primary")
 	beforeSecondary, _ := partition.PoolSnapshot("secondary")
+
 	err := partition.applyPoolBudgetTargets([]PoolBudgetTarget{
 		{
 			Generation:    Generation(121),

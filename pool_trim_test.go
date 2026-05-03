@@ -40,6 +40,7 @@ func TestPoolTrimClassRemovesRetainedBuffers(t *testing.T) {
 	if !result.Attempted || !result.Executed || result.TrimmedBuffers != 1 || result.TrimmedBytes != 512 {
 		t.Fatalf("TrimClass() = %+v, want one removed buffer", result)
 	}
+
 	after := pool.Metrics()
 	if after.CurrentRetainedBuffers != 1 || after.CurrentRetainedBytes != 512 {
 		t.Fatalf("metrics after TrimClass = %+v, want one retained 512-byte buffer", after)
@@ -108,6 +109,7 @@ func TestPoolTrimPrefersOverTargetClass(t *testing.T) {
 	if !result.Executed || len(result.CandidateClasses) == 0 || result.CandidateClasses[0].ClassID != ClassID(1) {
 		t.Fatalf("Trim() = %+v, want class 1 selected first", result)
 	}
+
 	snapshot := pool.Snapshot()
 	if snapshot.Classes[1].CurrentRetainedBuffers != 0 || snapshot.Classes[0].CurrentRetainedBuffers != 1 {
 		t.Fatalf("retained after target-aware trim = class0 %d class1 %d, want class1 trimmed",
