@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-// TestDefaultPoolGroupDoesNotStartScheduler pins the default manual-mode
+// TestDefaultPoolGroupDoesNotStartScheduler pins the default scheduler-disabled
 // invariant. It intentionally repeats the assertion instead of calling another
 // Test function so failure output points at this contract.
 func TestDefaultPoolGroupDoesNotStartScheduler(t *testing.T) {
@@ -35,7 +35,7 @@ func TestDefaultPoolGroupDoesNotStartScheduler(t *testing.T) {
 }
 
 // TestPoolGroupSchedulerDisabledByDefault pins the default group mode as
-// manual-only. A newly constructed group must not start the coordinator
+// scheduler-disabled. A newly constructed group must not start the coordinator
 // scheduler unless policy opts in explicitly.
 func TestPoolGroupSchedulerDisabledByDefault(t *testing.T) {
 	group := testNewPoolGroup(t, "alpha")

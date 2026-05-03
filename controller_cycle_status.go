@@ -48,10 +48,10 @@ const (
 // ControllerCycleStatus identifies the outcome of one foreground controller
 // attempt.
 //
-// The status vocabulary is intentionally scheduler-ready but does not implement
-// scheduling. PoolPartition.TickInto and PoolGroup.TickInto publish these values
-// for manual foreground calls only; Pool.Get and Pool.Put never read or update
-// them.
+// PoolPartition.TickInto and PoolGroup.TickInto publish these values for both
+// direct manual calls and opt-in scheduler dispatch, because the scheduler is
+// only a wrapper around TickInto. Pool.Get and Pool.Put never read or update
+// controller cycle status.
 type ControllerCycleStatus uint8
 
 const (

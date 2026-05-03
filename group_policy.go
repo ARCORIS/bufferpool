@@ -35,8 +35,9 @@ const (
 // scheduler policy.
 type PoolGroupPolicy struct {
 	// Coordinator configures the group-level coordinator scheduler. Disabled
-	// policy is manual-only. Enabled policy starts an opt-in owner-local
-	// scheduler that calls the same TickInto path used by manual callers.
+	// policy leaves scheduling off. Enabled policy starts an opt-in owner-local
+	// scheduler at construction and still uses the same TickInto path as manual
+	// callers.
 	Coordinator PoolGroupCoordinatorPolicy
 
 	// Budget configures group aggregate retained, active, and owned limits.
@@ -73,13 +74,13 @@ type PoolGroupCoordinatorPolicy struct {
 	TickInterval time.Duration
 }
 
-// DefaultPoolGroupPolicy returns the default manual group policy.
+// DefaultPoolGroupPolicy returns the default scheduler-disabled group policy.
 func DefaultPoolGroupPolicy() PoolGroupPolicy { return PoolGroupPolicy{} }
 
 // Normalize returns p with supported group defaults applied.
 //
 // Scheduler defaults are completed only for explicit opt-in scheduling. Disabled
-// policy remains manual-only and does not receive a dormant interval.
+// policy stays scheduler-free and does not receive a dormant interval.
 func (p PoolGroupPolicy) Normalize() PoolGroupPolicy {
 	if p.Coordinator.Enabled && p.Coordinator.TickInterval == 0 {
 		p.Coordinator.TickInterval = defaultGroupCoordinatorTickInterval
@@ -91,12 +92,8 @@ func (p PoolGroupPolicy) Normalize() PoolGroupPolicy {
 func (p PoolGroupPolicy) Validate() error {
 	p = p.Normalize()
 
-	if p.Coordinator.Enabled {
-		if p.Coordinator.TickInterval <= 0 {
-			return newError(ErrInvalidPolicy, "bufferpool.PoolGroupPolicy: coordinator tick interval must be positive")
-		}
-	} else if p.Coordinator.TickInterval != 0 {
-		return newError(ErrInvalidPolicy, "bufferpool.PoolGroupPolicy: coordinator tick interval requires enabled coordinator scheduler")
+	if err := p.Coordinator.validate(); err != nil {
+		return err
 	}
 
 	if err := p.Budget.Validate(); err != nil {
@@ -105,6 +102,25 @@ func (p PoolGroupPolicy) Validate() error {
 
 	if err := p.Pressure.Validate(); err != nil {
 		return err
+	}
+
+	return nil
+}
+
+// validate checks scheduler-specific policy separately from budget, pressure,
+// and score configuration. Construction may use Enabled=true to start the
+// coordinator scheduler; live PublishPolicy updates still reject scheduler mode
+// changes separately.
+func (p PoolGroupCoordinatorPolicy) validate() error {
+	if p.Enabled {
+		if p.TickInterval <= 0 {
+			return newError(ErrInvalidPolicy, "bufferpool.PoolGroupPolicy: coordinator tick interval must be positive")
+		}
+		return nil
+	}
+
+	if p.TickInterval != 0 {
+		return newError(ErrInvalidPolicy, "bufferpool.PoolGroupPolicy: coordinator tick interval requires enabled coordinator scheduler")
 	}
 
 	return nil

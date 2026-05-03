@@ -36,8 +36,9 @@ const (
 // scheduler policy.
 type PartitionPolicy struct {
 	// Controller configures the partition-local controller scheduler. Disabled
-	// policy is manual-only. Enabled policy starts an opt-in owner-local
-	// scheduler that calls the same TickInto path used by manual callers.
+	// policy leaves scheduling off. Enabled policy starts an opt-in owner-local
+	// scheduler at construction and still uses the same TickInto path as manual
+	// callers.
 	Controller PartitionControllerPolicy
 
 	// Budget configures partition-local retained, active, and owned limits.
@@ -89,7 +90,7 @@ func DefaultPartitionPolicy() PartitionPolicy { return PartitionPolicy{} }
 // Normalize returns p with supported partition defaults applied.
 //
 // Scheduler defaults are completed only for explicit opt-in scheduling. Disabled
-// policy remains manual-only and does not receive a dormant interval.
+// policy stays scheduler-free and does not receive a dormant interval.
 func (p PartitionPolicy) Normalize() PartitionPolicy {
 	if p.Controller.Enabled && p.Controller.TickInterval == 0 {
 		p.Controller.TickInterval = defaultPartitionControllerTickInterval
@@ -103,12 +104,8 @@ func (p PartitionPolicy) Normalize() PartitionPolicy {
 func (p PartitionPolicy) Validate() error {
 	p = p.Normalize()
 
-	if p.Controller.Enabled {
-		if p.Controller.TickInterval <= 0 {
-			return newError(ErrInvalidPolicy, "bufferpool.PartitionPolicy: controller tick interval must be positive")
-		}
-	} else if p.Controller.TickInterval != 0 {
-		return newError(ErrInvalidPolicy, "bufferpool.PartitionPolicy: controller tick interval requires enabled controller scheduler")
+	if err := p.Controller.validate(); err != nil {
+		return err
 	}
 
 	if err := p.Budget.Validate(); err != nil {
@@ -121,6 +118,24 @@ func (p PartitionPolicy) Validate() error {
 
 	if err := p.Trim.Validate(); err != nil {
 		return err
+	}
+
+	return nil
+}
+
+// validate checks scheduler-specific policy without touching budget, pressure,
+// or trim validation. Construction may use Enabled=true to start the scheduler;
+// live PublishPolicy updates still reject scheduler mode changes separately.
+func (p PartitionControllerPolicy) validate() error {
+	if p.Enabled {
+		if p.TickInterval <= 0 {
+			return newError(ErrInvalidPolicy, "bufferpool.PartitionPolicy: controller tick interval must be positive")
+		}
+		return nil
+	}
+
+	if p.TickInterval != 0 {
+		return newError(ErrInvalidPolicy, "bufferpool.PartitionPolicy: controller tick interval requires enabled controller scheduler")
 	}
 
 	return nil

@@ -25,9 +25,9 @@ import (
 	"time"
 )
 
-// TestDefaultPoolPartitionDoesNotStartScheduler pins the default manual-mode
-// invariant. It intentionally repeats the assertion instead of calling another
-// Test function so failure output points at this contract.
+// TestDefaultPoolPartitionDoesNotStartScheduler pins the default
+// scheduler-disabled invariant. It intentionally repeats the assertion instead
+// of calling another Test function so failure output points at this contract.
 func TestDefaultPoolPartitionDoesNotStartScheduler(t *testing.T) {
 	partition := testNewPoolPartition(t, "primary")
 
@@ -35,8 +35,8 @@ func TestDefaultPoolPartitionDoesNotStartScheduler(t *testing.T) {
 }
 
 // TestPoolPartitionSchedulerDisabledByDefault pins the default partition mode
-// as manual-only. A newly constructed partition must not start the scheduler
-// unless policy opts in explicitly.
+// as scheduler-disabled. A newly constructed partition must not start the
+// scheduler unless policy opts in explicitly.
 func TestPoolPartitionSchedulerDisabledByDefault(t *testing.T) {
 	partition := testNewPoolPartition(t, "primary")
 

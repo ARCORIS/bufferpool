@@ -754,8 +754,8 @@ func TestControllerCycleStatusStoreSequenceUnpublishedStreakApplied(t *testing.T
 	var store controllerCycleStatusStore
 
 	// Repeated unpublished cycles are diagnostic-only but still important for
-	// future scheduler-readiness; the store tracks that streak until an applied
-	// cycle proves the owner made forward progress again.
+	// scheduled orchestration diagnostics; the store tracks that streak until an
+	// applied cycle proves the owner made forward progress again.
 	store.publish(ControllerCycleStatusApplied, Generation(1), Generation(1), "")
 	first := store.publish(ControllerCycleStatusUnpublished, Generation(2), NoGeneration, budgetAllocationReasonMinimumsExceedParent)
 	second := store.publish(ControllerCycleStatusUnpublished, Generation(3), NoGeneration, budgetAllocationReasonMinimumsExceedParent)

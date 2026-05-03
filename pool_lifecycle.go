@@ -99,8 +99,8 @@ func (p *Pool) IsClosed() bool {
 //     Closed.
 //
 // Close does not start or stop controllers. Standalone Pool owns no controller
-// loop. Future PoolPartition or PoolGroup components must own controller
-// lifecycle separately.
+// loop; PoolPartition and PoolGroup own their schedulers above the Pool
+// lifecycle boundary.
 func (p *Pool) Close() error {
 	p.mustBeInitialized()
 

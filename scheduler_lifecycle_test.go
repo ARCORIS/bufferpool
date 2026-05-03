@@ -52,7 +52,7 @@ func TestManualTickStillWorksWithoutScheduler(t *testing.T) {
 
 // TestSchedulerRejectsIntervalWithoutEnabled keeps both reserved scheduler
 // policy surfaces honest: an interval without Enabled would imply background
-// work that neither owner starts in manual mode.
+// work that neither owner starts when scheduler policy is disabled.
 func TestSchedulerRejectsIntervalWithoutEnabled(t *testing.T) {
 	partitionPolicy := DefaultPartitionPolicy()
 	partitionPolicy.Controller.TickInterval = time.Second

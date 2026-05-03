@@ -502,7 +502,7 @@ func (p PressureLevelPolicy) Validate() error {
 //
 // This method validates policy shape only. It does not schedule trim work and it
 // does not inspect retained storage. Runtime owners apply these bounds when they
-// later implement trim cycles.
+// execute explicit trim cycles.
 func (t TrimPolicy) Validate() error {
 	var errs []error
 
