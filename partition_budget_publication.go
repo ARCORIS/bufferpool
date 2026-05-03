@@ -277,6 +277,104 @@ func (p *PoolPartition) validatePartitionBudgetTarget(target PartitionBudgetTarg
 	return policy.Validate()
 }
 
+// planPartitionPolicyBudgetBatchLocked computes a full retained-budget
+// publication batch from the candidate partition policy without mutating Pools.
+//
+// The caller must hold controller.mu. Planning computes Pool targets, validates
+// every target Pool and nested class target, and records the exact batch that
+// live policy publication or controller publication will later apply.
+func (p *PoolPartition) planPartitionPolicyBudgetBatchLocked(
+	generation Generation,
+	policy PartitionPolicy,
+) (plannedPoolBudgetBatch, error) {
+	report := PoolPartitionBudgetPublicationReport{
+		Generation: generation,
+		Allocation: BudgetAllocationDiagnostics{
+			Feasible:    true,
+			Reason:      budgetAllocationReasonFeasible,
+			TargetCount: len(p.registry.entries),
+		},
+		FailureReason: partitionPolicyPublicationNoBudgetTarget,
+	}
+
+	batch := plannedPoolBudgetBatch{
+		plans:  make([]plannedPoolBudget, 0, len(p.registry.entries)),
+		report: report,
+	}
+
+	if !partitionPolicyHasRetainedTarget(policy) {
+		return batch, nil
+	}
+
+	inputs := make([]poolBudgetAllocationInput, 0, len(p.registry.entries))
+	for _, entry := range p.registry.entries {
+		inputs = append(inputs, poolBudgetAllocationInput{
+			PoolName:          entry.name,
+			BaseRetainedBytes: SizeFromBytes(poolCurrentBudgetAssignedBytes(entry.pool)),
+			MinRetainedBytes:  SizeFromBytes(poolMinimumRetainedBudget(entry.pool)),
+			MaxRetainedBytes:  SizeFromBytes(poolControllerRetainedBudget(entry.pool)),
+		})
+	}
+
+	allocation := allocatePoolBudgetTargetsReport(generation, policy.Budget.MaxRetainedBytes, inputs)
+	batch.report.Allocation = newBudgetAllocationDiagnostics(allocation.Allocation)
+	batch.report.Targets = append([]PoolBudgetTarget(nil), allocation.Targets...)
+	batch.report.FailureReason = ""
+
+	if !allocation.Allocation.Feasible {
+		batch.report.FailureReason = allocation.Allocation.Reason
+		return batch, nil
+	}
+
+	planned, err := p.planPoolBudgetTargetsLocked(allocation.Targets)
+	planned.report.Generation = generation
+	planned.report.Allocation = newBudgetAllocationDiagnostics(allocation.Allocation)
+	if planned.report.FailureReason == "" {
+		planned.report.FailureReason = batch.report.FailureReason
+	}
+	return planned, err
+}
+
+// poolCurrentBudgetAssignedBytes returns the current Pool-to-class assignment
+// total for budget planning.
+func poolCurrentBudgetAssignedBytes(pool *Pool) uint64 {
+	var total uint64
+	for index := range pool.classes {
+		total = poolSaturatingAdd(total, pool.classes[index].budgetSnapshot().AssignedBytes)
+	}
+	return total
+}
+
+// poolMinimumRetainedBudget returns the smallest meaningful positive retained
+// assignment for an owned Pool during partition policy publication.
+//
+// A zero partition retained target means "do not publish Pool budgets". Once a
+// positive parent target is configured, the publication model gives every owned
+// Pool enough target to retain at least one smallest-class buffer. If the parent
+// budget cannot fund those minimums, publication reports infeasibility instead
+// of silently overcommitting the hard retained target.
+func poolMinimumRetainedBudget(pool *Pool) uint64 {
+	if len(pool.classes) == 0 {
+		return 0
+	}
+	return pool.classes[0].classSize().Bytes()
+}
+
+// minimumRetainedBudget returns the smallest meaningful positive retained
+// assignment for all Pools owned by the partition.
+//
+// PoolGroup uses this partition-owned view when it validates group-to-partition
+// retained-budget feasibility. The group still does not inspect Pool shards or
+// Pool buckets; the partition boundary summarizes the minimum budget needed for
+// its owned Pools to receive one smallest-class retained buffer each.
+func (p *PoolPartition) minimumRetainedBudget() uint64 {
+	var total uint64
+	for _, entry := range p.registry.entries {
+		total = poolSaturatingAdd(total, poolMinimumRetainedBudget(entry.pool))
+	}
+	return total
+}
+
 // applyPoolBudgetTargets publishes retained targets into partition-owned Pools.
 //
 // This is an internal manual publication hook for later partition controllers.

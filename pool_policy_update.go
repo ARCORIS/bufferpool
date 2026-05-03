@@ -16,6 +16,11 @@
 
 package bufferpool
 
+// pool_policy_update.go owns Pool-local live policy publication. The flow is
+// validate candidate policy, admit the Pool control gate, plan class budgets,
+// publish the runtime snapshot, apply prevalidated budget state, and run bounded
+// trim only after successful contraction.
+
 // PoolPolicyPublicationResult reports one Pool-local live policy publication.
 //
 // The result is value-shaped so callers can inspect successful, rejected, and
@@ -251,24 +256,6 @@ func (p *Pool) validatePoolPolicyPublication(previous Policy, next Policy, resul
 
 	result.FailureReason = reason
 	return newError(ErrInvalidPolicy, reason)
-}
-
-// poolClassBudgetPublicationReportFromAllocation converts a planned allocation
-// into the report shape returned by PublishPolicy.
-func poolClassBudgetPublicationReportFromAllocation(
-	poolName string,
-	generation Generation,
-	report classBudgetAllocationReport,
-) PoolClassBudgetPublicationReport {
-	return PoolClassBudgetPublicationReport{
-		PoolName:   poolName,
-		Generation: generation,
-		Allocation: newBudgetAllocationDiagnostics(report.Allocation),
-		Targets:    append([]ClassBudgetTarget(nil), report.Targets...),
-
-		Published:     false,
-		FailureReason: "",
-	}
 }
 
 // poolTrimPlanFromPolicy converts TrimPolicy cycle bounds into a Pool-local
