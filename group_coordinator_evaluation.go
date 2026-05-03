@@ -18,6 +18,40 @@ package bufferpool
 
 import "time"
 
+// PoolGroupControllerEvaluation is a pure group controller projection.
+//
+// Evaluation turns two group samples into an aggregate window, rates, and
+// advisory score values. It does not mutate PoolGroup state, publish runtime
+// policy, execute trim, redistribute budgets, or start background work.
+type PoolGroupControllerEvaluation struct {
+	// Window contains the aggregate countermovement.
+	Window PoolGroupWindow
+
+	// Rates contains aggregate window-derived ratios and throughput.
+	Rates PoolGroupWindowRates
+
+	// Scores contains pure scalar score projections.
+	Scores PoolGroupScoreValues
+}
+
+// NewPoolGroupControllerEvaluation returns a pure group control evaluation.
+func NewPoolGroupControllerEvaluation(
+	previous PoolGroupSample,
+	current PoolGroupSample,
+	elapsed time.Duration,
+	budget PoolGroupBudgetSnapshot,
+	pressure PoolGroupPressureSnapshot,
+	evaluator PoolGroupScoreEvaluator,
+) PoolGroupControllerEvaluation {
+	window := NewPoolGroupWindow(previous, current)
+	rates := NewPoolGroupTimedWindowRates(window, elapsed)
+	return PoolGroupControllerEvaluation{
+		Window: window,
+		Rates:  rates,
+		Scores: evaluator.ScoreValues(rates, budget, pressure),
+	}
+}
+
 // evaluateGroupCoordinatorCycle computes one non-committing group projection.
 //
 // Evaluation samples the group, builds the group window, computes aggregate and

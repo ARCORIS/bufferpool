@@ -59,39 +59,3 @@ func (g *PoolGroup) publishGroupCoordinatorBudgets(
 
 	return budgetPublication, nil
 }
-
-// selectGroupCoordinatorStatus maps publication diagnostics to retained status.
-//
-// No-target cycles are Skipped because no group-level budget target work exists.
-// Skipped-child or infeasible publication cycles are Unpublished. They still
-// commit coordinator observation state later so the next group window advances
-// exactly as it did before this refactor.
-func selectGroupCoordinatorStatus(
-	cycle *groupCoordinatorCycleEvaluation,
-	budgetPublication PoolGroupBudgetPublicationReport,
-) groupCoordinatorCycleStatusDecision {
-	if len(cycle.partitionBudgetTargets) == 0 {
-		return groupCoordinatorCycleStatusDecision{
-			statusKind:          ControllerCycleStatusSkipped,
-			appliedGeneration:   NoGeneration,
-			publishedGeneration: NoGeneration,
-			failureReason:       controllerCycleReasonNoWork,
-		}
-	}
-
-	if !budgetPublication.Published {
-		return groupCoordinatorCycleStatusDecision{
-			statusKind:          ControllerCycleStatusUnpublished,
-			appliedGeneration:   NoGeneration,
-			publishedGeneration: NoGeneration,
-			failureReason:       controllerCycleUnpublishedFailureReason(budgetPublication.FailureReason),
-		}
-	}
-
-	return groupCoordinatorCycleStatusDecision{
-		statusKind:          ControllerCycleStatusApplied,
-		appliedGeneration:   cycle.generation,
-		publishedGeneration: cycle.generation,
-		failureReason:       "",
-	}
-}

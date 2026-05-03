@@ -46,17 +46,3 @@ type groupCoordinatorCycleEvaluation struct {
 	partitionBudgetTargets    []PartitionBudgetTarget
 	skippedPartitions         []PoolGroupSkippedPartition
 }
-
-// groupCoordinatorCycleStatusDecision describes the retained status that should
-// be published after a non-error coordinator cycle.
-//
-// The group coordinator commits observation state for skipped and unpublished
-// cycles, so this status decision is intentionally separate from the commit
-// decision. AppliedGeneration and PublishedGeneration remain NoGeneration unless
-// every partition accepted the group-to-partition budget target batch.
-type groupCoordinatorCycleStatusDecision struct {
-	statusKind          ControllerCycleStatus
-	appliedGeneration   Generation
-	publishedGeneration Generation
-	failureReason       string
-}

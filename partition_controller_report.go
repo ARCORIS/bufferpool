@@ -19,8 +19,9 @@ package bufferpool
 // partition_controller_report.go owns report models and report assembly helpers
 // for explicit PoolPartition controller cycles. The finish helpers publish the
 // retained status for a completed branch and copy diagnostics into caller-owned
-// reports, but they do not commit controller EWMA/sample state, publish budgets,
-// execute trim, or mutate runtime policy.
+// reports, but the file must not own controller state mutation. EWMA/sample
+// commits, budget publication, physical trim, and runtime policy mutation stay
+// in their dedicated controller orchestration helpers.
 
 // PartitionControllerReport describes one explicit controller tick.
 type PartitionControllerReport struct {

@@ -16,13 +16,12 @@
 
 package bufferpool
 
-import "time"
-
 // group_coordinator_report.go owns report models and report assembly helpers
 // for explicit PoolGroup coordinator cycles. The finish helpers publish retained
 // cycle status and copy the current cycle diagnostics into caller-owned reports,
-// but they do not commit coordinator sample state, publish child partition
-// targets, execute trim, or mutate runtime policy.
+// but the file must not own coordinator state mutation. Coordinator commits,
+// child partition publication, trim, and runtime policy mutation stay in their
+// dedicated orchestration helpers.
 
 // PoolGroupCoordinatorReport describes one explicit foreground group coordinator
 // cycle.
@@ -116,40 +115,6 @@ type PoolGroupSkippedPartition struct {
 	Reason string
 }
 
-// PoolGroupControllerEvaluation is a pure group controller projection.
-//
-// Evaluation turns two group samples into an aggregate window, rates, and
-// advisory score values. It does not mutate PoolGroup state, publish runtime
-// policy, execute trim, redistribute budgets, or start background work.
-type PoolGroupControllerEvaluation struct {
-	// Window contains the aggregate countermovement.
-	Window PoolGroupWindow
-
-	// Rates contains aggregate window-derived ratios and throughput.
-	Rates PoolGroupWindowRates
-
-	// Scores contains pure scalar score projections.
-	Scores PoolGroupScoreValues
-}
-
-// NewPoolGroupControllerEvaluation returns a pure group control evaluation.
-func NewPoolGroupControllerEvaluation(
-	previous PoolGroupSample,
-	current PoolGroupSample,
-	elapsed time.Duration,
-	budget PoolGroupBudgetSnapshot,
-	pressure PoolGroupPressureSnapshot,
-	evaluator PoolGroupScoreEvaluator,
-) PoolGroupControllerEvaluation {
-	window := NewPoolGroupWindow(previous, current)
-	rates := NewPoolGroupTimedWindowRates(window, elapsed)
-	return PoolGroupControllerEvaluation{
-		Window: window,
-		Rates:  rates,
-		Scores: evaluator.ScoreValues(rates, budget, pressure),
-	}
-}
-
 // finishClosedGroupCoordinatorCycle records that lifecycle admission failed.
 //
 // Closed status is published even when dst is nil, matching the existing
@@ -196,6 +161,56 @@ func (g *PoolGroup) finishFailedGroupCoordinatorCycle(
 		controllerCycleFailureReasonForError(err, controllerCycleReasonFailed),
 	)
 	*dst = PoolGroupCoordinatorReport{Status: status, Generation: cycle.generation, Lifecycle: g.lifecycle.Load()}
+}
+
+// groupCoordinatorCycleStatusDecision describes the retained status that should
+// be published after a non-error coordinator cycle.
+//
+// The group coordinator commits observation state for skipped and unpublished
+// cycles, so this status decision is intentionally separate from the commit
+// decision. AppliedGeneration and PublishedGeneration remain NoGeneration unless
+// every partition accepted the group-to-partition budget target batch.
+type groupCoordinatorCycleStatusDecision struct {
+	statusKind          ControllerCycleStatus
+	appliedGeneration   Generation
+	publishedGeneration Generation
+	failureReason       string
+}
+
+// selectGroupCoordinatorStatus maps publication diagnostics to retained status.
+//
+// No-target cycles are Skipped because no group-level budget target work exists.
+// Skipped-child or infeasible publication cycles are Unpublished. They still
+// commit coordinator observation state later so the next group window advances
+// exactly as it did before this refactor.
+func selectGroupCoordinatorStatus(
+	cycle *groupCoordinatorCycleEvaluation,
+	budgetPublication PoolGroupBudgetPublicationReport,
+) groupCoordinatorCycleStatusDecision {
+	if len(cycle.partitionBudgetTargets) == 0 {
+		return groupCoordinatorCycleStatusDecision{
+			statusKind:          ControllerCycleStatusSkipped,
+			appliedGeneration:   NoGeneration,
+			publishedGeneration: NoGeneration,
+			failureReason:       controllerCycleReasonNoWork,
+		}
+	}
+
+	if !budgetPublication.Published {
+		return groupCoordinatorCycleStatusDecision{
+			statusKind:          ControllerCycleStatusUnpublished,
+			appliedGeneration:   NoGeneration,
+			publishedGeneration: NoGeneration,
+			failureReason:       controllerCycleUnpublishedFailureReason(budgetPublication.FailureReason),
+		}
+	}
+
+	return groupCoordinatorCycleStatusDecision{
+		statusKind:          ControllerCycleStatusApplied,
+		appliedGeneration:   cycle.generation,
+		publishedGeneration: cycle.generation,
+		failureReason:       "",
+	}
 }
 
 // finishGroupCoordinatorCycle publishes status and builds the final report.

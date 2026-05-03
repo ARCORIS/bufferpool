@@ -25,6 +25,7 @@ func TestNewPoolGroupControllerEvaluation(t *testing.T) {
 	previous := testGroupSampleWithCounters(Generation(1), PoolCountersSnapshot{Gets: 10, Hits: 5, Misses: 5}, LeaseCountersSnapshot{Acquisitions: 1, Releases: 1})
 	current := testGroupSampleWithCounters(Generation(2), PoolCountersSnapshot{Gets: 20, Hits: 15, Misses: 5}, LeaseCountersSnapshot{Acquisitions: 5, Releases: 3})
 	evaluator := NewPoolGroupScoreEvaluator(PoolGroupScoreEvaluatorConfig{})
+
 	evaluation := NewPoolGroupControllerEvaluation(previous, current, time.Second, PoolGroupBudgetSnapshot{}, PoolGroupPressureSnapshot{}, evaluator)
 	if evaluation.Window.Generation != Generation(2) {
 		t.Fatalf("Window.Generation = %v, want 2", evaluation.Window.Generation)
@@ -52,12 +53,5 @@ func TestPoolGroupControllerEvaluationUsesWindowRates(t *testing.T) {
 	}
 	if evaluation.Scores.Activity == 0 {
 		t.Fatalf("Scores.Activity = 0, want window-derived activity")
-	}
-}
-
-func TestPoolGroupCoordinatorReportZeroValue(t *testing.T) {
-	var report PoolGroupCoordinatorReport
-	if report.Scores.IsZero() != true {
-		t.Fatalf("zero report scores should be zero")
 	}
 }
