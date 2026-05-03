@@ -21,41 +21,35 @@ package bufferpool
 // Publication crosses only the group-to-partition ownership boundary. It does
 // not run partition TickInto, enable partition schedulers, inspect Pool shards,
 // or execute Pool trim. A returned error is a failed coordinator cycle; a nil
-// error with Published=false remains the existing no-work, infeasible, or
-// skipped-child path handled by selectGroupCoordinatorStatus.
+// error with Published=false returns diagnostics for the existing no-work,
+// infeasible, or skipped-child path handled by selectGroupCoordinatorStatus.
 func (g *PoolGroup) publishGroupCoordinatorBudgets(
 	cycle *groupCoordinatorCycleEvaluation,
 	skippedPartitions []PoolGroupSkippedPartition,
 ) (PoolGroupBudgetPublicationReport, error) {
 	cycle.skippedPartitions = skippedPartitions
-
-	budgetPublication := PoolGroupBudgetPublicationReport{
-		Generation: cycle.generation,
-		Allocation: newBudgetAllocationDiagnostics(cycle.partitionBudgetAllocation.Allocation),
-		Targets:    cycle.partitionBudgetTargets,
-		Published:  false,
-	}
+	publication := cycle.budgetPublication
 
 	if len(cycle.partitionBudgetTargets) == 0 {
-		return budgetPublication, nil
+		return publication, nil
 	}
 
 	if !cycle.partitionBudgetAllocation.Allocation.Feasible {
-		budgetPublication.FailureReason = cycle.partitionBudgetAllocation.Allocation.Reason
-		return budgetPublication, nil
+		publication.FailureReason = cycle.partitionBudgetAllocation.Allocation.Reason
+		return publication, nil
 	}
 
 	skippedPartitions, err := g.publishPartitionBudgetTargets(cycle.partitionBudgetTargets, skippedPartitions)
 	if err != nil {
-		return budgetPublication, err
+		return publication, err
 	}
 
 	cycle.skippedPartitions = skippedPartitions
-	budgetPublication.SkippedPartitions = skippedPartitions
-	budgetPublication.Published = len(skippedPartitions) == 0
-	if !budgetPublication.Published {
-		budgetPublication.FailureReason = policyUpdateFailureSkippedChild
+	publication.SkippedPartitions = skippedPartitions
+	publication.Published = len(skippedPartitions) == 0
+	if !publication.Published {
+		publication.FailureReason = policyUpdateFailureSkippedChild
 	}
 
-	return budgetPublication, nil
+	return publication, nil
 }

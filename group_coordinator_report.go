@@ -222,7 +222,6 @@ func selectGroupCoordinatorStatus(
 func (g *PoolGroup) finishGroupCoordinatorCycle(
 	dst *PoolGroupCoordinatorReport,
 	cycle *groupCoordinatorCycleEvaluation,
-	budgetPublication PoolGroupBudgetPublicationReport,
 	decision groupCoordinatorCycleStatusDecision,
 	coordinatorGeneration Generation,
 ) {
@@ -232,7 +231,7 @@ func (g *PoolGroup) finishGroupCoordinatorCycle(
 		decision.appliedGeneration,
 		decision.failureReason,
 	)
-	*dst = cycle.report(status, g.lifecycle.Load(), budgetPublication, decision, coordinatorGeneration)
+	*dst = cycle.report(status, g.lifecycle.Load(), decision, coordinatorGeneration)
 }
 
 // report builds a full group coordinator report from one transient cycle.
@@ -243,7 +242,6 @@ func (g *PoolGroup) finishGroupCoordinatorCycle(
 func (c *groupCoordinatorCycleEvaluation) report(
 	status PoolGroupControllerStatus,
 	lifecycle LifecycleState,
-	budgetPublication PoolGroupBudgetPublicationReport,
 	decision groupCoordinatorCycleStatusDecision,
 	coordinatorGeneration Generation,
 ) PoolGroupCoordinatorReport {
@@ -267,7 +265,7 @@ func (c *groupCoordinatorCycleEvaluation) report(
 		PartitionScores: c.partitionScores,
 
 		PartitionBudgetTargets: c.partitionBudgetTargets,
-		BudgetPublication:      budgetPublication,
+		BudgetPublication:      c.budgetPublication,
 		SkippedPartitions:      c.skippedPartitions,
 	}
 }

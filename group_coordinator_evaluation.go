@@ -87,6 +87,12 @@ func (g *PoolGroup) evaluateGroupCoordinatorCycle(dst *PoolGroupCoordinatorRepor
 	partitionScores := g.groupPartitionScores(window, elapsed, scoreEvaluator)
 
 	partitionBudgetAllocation := g.coordinatorPartitionBudgetReport(generation, runtime, window, partitionScores)
+	budgetPublication := PoolGroupBudgetPublicationReport{
+		Generation: generation,
+		Allocation: newBudgetAllocationDiagnostics(partitionBudgetAllocation.Allocation),
+		Targets:    partitionBudgetAllocation.Targets,
+		Published:  false,
+	}
 
 	return groupCoordinatorCycleEvaluation{
 		generation:                generation,
@@ -104,5 +110,6 @@ func (g *PoolGroup) evaluateGroupCoordinatorCycle(dst *PoolGroupCoordinatorRepor
 		partitionScores:           partitionScores,
 		partitionBudgetAllocation: partitionBudgetAllocation,
 		partitionBudgetTargets:    partitionBudgetAllocation.Targets,
+		budgetPublication:         budgetPublication,
 	}
 }

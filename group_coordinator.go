@@ -70,14 +70,15 @@ func (g *PoolGroup) TickInto(dst *PoolGroupCoordinatorReport) error {
 
 	cycle := g.evaluateGroupCoordinatorCycle(dst)
 	budgetPublication, err := g.publishGroupCoordinatorBudgets(&cycle, dst.SkippedPartitions[:0])
+	cycle.budgetPublication = budgetPublication
 	if err != nil {
 		g.finishFailedGroupCoordinatorCycle(dst, &cycle, err)
 		return err
 	}
 
-	decision := selectGroupCoordinatorStatus(&cycle, budgetPublication)
+	decision := selectGroupCoordinatorStatus(&cycle, cycle.budgetPublication)
 	coordinatorGeneration := g.commitGroupCoordinatorCycle(&cycle)
-	g.finishGroupCoordinatorCycle(dst, &cycle, budgetPublication, decision, coordinatorGeneration)
+	g.finishGroupCoordinatorCycle(dst, &cycle, decision, coordinatorGeneration)
 	return nil
 }
 

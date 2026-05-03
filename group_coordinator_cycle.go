@@ -44,5 +44,6 @@ type groupCoordinatorCycleEvaluation struct {
 	partitionScores           []PoolGroupPartitionScore
 	partitionBudgetAllocation partitionBudgetAllocationReport
 	partitionBudgetTargets    []PartitionBudgetTarget
+	budgetPublication         PoolGroupBudgetPublicationReport
 	skippedPartitions         []PoolGroupSkippedPartition
 }
