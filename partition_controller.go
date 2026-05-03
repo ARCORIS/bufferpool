@@ -76,7 +76,9 @@ func (p *PoolPartition) TickInto(dst *PartitionControllerReport) error {
 	defer p.controller.mu.Unlock()
 
 	cycle := p.evaluatePartitionControllerCycle(dst)
-	if err := p.publishPartitionControllerBudgets(&cycle); err != nil {
+	budgetPublication, err := p.publishPartitionControllerBudgets(&cycle)
+	cycle.budgetPublication = budgetPublication
+	if err != nil {
 		p.finishFailedPartitionControllerCycle(dst, &cycle, err)
 		return err
 	}

@@ -93,6 +93,12 @@ type PartitionControllerReport struct {
 	BudgetPublication PoolPartitionBudgetPublicationReport
 }
 
+// finishClosedPartitionControllerCycle reports lifecycle rejection.
+//
+// The closed path publishes retained status even when dst is nil, matching the
+// controller-status contract for lifecycle-observed TickInto calls. No
+// evaluation, publication, trim, or controller state commit is possible after
+// lifecycle admission fails.
 func (p *PoolPartition) finishClosedPartitionControllerCycle(dst *PartitionControllerReport) {
 	status := p.controller.status.publish(ControllerCycleStatusClosed, NoGeneration, NoGeneration, controllerCycleReasonClosed)
 	if dst != nil {
@@ -100,6 +106,12 @@ func (p *PoolPartition) finishClosedPartitionControllerCycle(dst *PartitionContr
 	}
 }
 
+// finishAlreadyRunningPartitionControllerCycle reports explicit overlap
+// rejection.
+//
+// The cycle gate rejects a second foreground controller cycle before it can
+// block on controller.mu. This path must not advance generations, publish
+// budgets, execute trim, or update the controller's computation counters.
 func (p *PoolPartition) finishAlreadyRunningPartitionControllerCycle(dst *PartitionControllerReport) {
 	status := p.controller.status.publish(
 		ControllerCycleStatusAlreadyRunning,
@@ -141,6 +153,13 @@ func (p *PoolPartition) finishUnpublishedPartitionControllerCycle(
 	*dst = cycle.report(status, p.lifecycle.Load(), PartitionTrimResult{})
 }
 
+// finishFailedPartitionControllerCommit reports a normally fallible commit
+// guard failure.
+//
+// Applied commit performs active-registry observation before physical trim, so
+// this failure report cannot hide already-executed trim side effects. It keeps
+// the same minimal diagnostic surface as the existing implementation and does
+// not commit controller sample or EWMA state.
 func (p *PoolPartition) finishFailedPartitionControllerCommit(
 	dst *PartitionControllerReport,
 	cycle *partitionControllerCycleEvaluation,

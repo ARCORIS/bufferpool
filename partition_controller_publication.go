@@ -16,29 +16,34 @@
 
 package bufferpool
 
-// publishPartitionControllerBudgets applies the budget plan from evaluation.
+// publishPartitionControllerBudgets applies the budget plan from evaluation and
+// returns the publication diagnostics for TickInto status selection.
 //
-// The helper only handles partition-to-Pool budget publication and report
-// merging. It does not commit controller EWMA/sample state, mark dirty indexes
-// processed, or execute trim. A returned error is a failed cycle; a nil error
-// with Published=false remains the existing non-error unpublished path.
-func (p *PoolPartition) publishPartitionControllerBudgets(cycle *partitionControllerCycleEvaluation) error {
-	if len(cycle.poolBudgetTargets) == 0 || !cycle.budgetPublication.CanPublish() {
-		return nil
+// The helper may mutate owned Pool budget state through
+// applyPoolBudgetTargetsLocked, but it does not commit controller EWMA/sample
+// state, mark dirty indexes processed, or execute trim. A returned error is a
+// failed cycle; a nil error with Published=false remains the existing non-error
+// unpublished path.
+func (p *PoolPartition) publishPartitionControllerBudgets(
+	cycle *partitionControllerCycleEvaluation,
+) (PoolPartitionBudgetPublicationReport, error) {
+	publication := cycle.budgetPublication
+	if len(cycle.poolBudgetTargets) == 0 || !publication.CanPublish() {
+		return publication, nil
 	}
 
 	appliedPublication, err := p.applyPoolBudgetTargetsLocked(cycle.poolBudgetTargets)
-	cycle.budgetPublication.Published = appliedPublication.Published
-	markControllerClassReportsPublished(&cycle.budgetPublication, appliedPublication)
+	publication.Published = appliedPublication.Published
+	markControllerClassReportsPublished(&publication, appliedPublication)
 
 	if err != nil {
-		cycle.budgetPublication.FailureReason = controllerCycleBudgetPublicationFailureReasonForError(err, controllerCycleReasonFailed)
-		return err
+		publication.FailureReason = controllerCycleBudgetPublicationFailureReasonForError(err, controllerCycleReasonFailed)
+		return publication, err
 	}
 
 	if !appliedPublication.Published {
-		cycle.budgetPublication.FailureReason = appliedPublication.FailureReason
+		publication.FailureReason = appliedPublication.FailureReason
 	}
 
-	return nil
+	return publication, nil
 }
