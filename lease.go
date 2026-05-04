@@ -34,9 +34,9 @@ package bufferpool
 //
 // ReleaseUnchanged is available when the caller did not replace the slice header.
 //
-// Lease does not make Pool a controller. A future PoolPartition can own a
-// LeaseRegistry and use it to provide ownership-aware acquisition/release while
-// Pool remains the local retained-storage data plane.
+// Lease does not make Pool a controller. PoolPartition and PoolGroup own
+// LeaseRegistry when they need ownership-aware acquisition/release; Pool remains
+// the local retained-storage data plane.
 //
 // Lease synchronizes ownership state, not buffer contents. While the lease is
 // active, the returned []byte contents are caller-owned memory and callers must
@@ -92,8 +92,7 @@ func (l Lease) Buffer() []byte {
 // RequestedSize returns the logical size requested at acquisition time.
 //
 // This value is independent from the backing capacity selected by Pool. It is
-// retained for diagnostics and future controller sampling of requested-vs-held
-// memory.
+// retained for diagnostics and controller sampling of requested-vs-held memory.
 func (l Lease) RequestedSize() Size {
 	if l.record == nil {
 		return 0

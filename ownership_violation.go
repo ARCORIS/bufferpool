@@ -22,7 +22,7 @@ package bufferpool
 // The kind is diagnostic state. Public callers should use errors.Is with
 // ErrInvalidLease, ErrDoubleRelease, ErrNilBuffer, ErrZeroCapacity, or
 // ErrOwnershipViolation. The fine-grained kind is used by counters, snapshots,
-// tests, and future Partition/Group controller diagnostics.
+// tests, and Partition/Group controller diagnostics.
 type OwnershipViolationKind uint8
 
 const (

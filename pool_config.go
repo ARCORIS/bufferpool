@@ -77,13 +77,13 @@ const (
 //	PoolConfig value
 //	-> Normalize()
 //	-> Validate()
-//	-> future Pool construction
+//	-> Pool construction
 //
 // Normalize fills unset fields with construction defaults and trims diagnostic
 // names. Validate checks normalized modes and, when enabled, validates the
-// effective Policy. Future Pool construction can then build class tables, class
-// states, shard selectors, budgets, credits, lifecycle state, and close behavior
-// from a config that has already been normalized.
+// effective Policy. Pool construction can then build class tables, class states,
+// shard selectors, budgets, credits, lifecycle state, and close behavior from a
+// config that has already been normalized.
 //
 // A zero PoolConfig is valid after normalization and resolves to DefaultPolicy
 // and conservative lifecycle behavior.
@@ -133,9 +133,9 @@ type PoolConfig struct {
 	// The unset value normalizes to the package construction default. The
 	// default is to clear retained storage during close.
 	//
-	// Close-time clearing is lifecycle behavior, not ordinary trim policy. A
-	// future Pool must first block new operations and only then call lower-level
-	// clear helpers. Lower layers intentionally do not provide a class-wide
+	// Close-time clearing is lifecycle behavior, not ordinary trim policy. Pool
+	// must first block new operations and only then call lower-level clear
+	// helpers. Lower layers intentionally do not provide a class-wide
 	// transactional barrier by themselves.
 	CloseMode PoolCloseMode
 
@@ -143,9 +143,9 @@ type PoolConfig struct {
 	// handled.
 	//
 	// The unset value normalizes to the package construction default. The default
-	// is strict rejection. Tolerant future APIs may choose to drop returned
-	// buffers after close, but acquisition after close should still not recreate
-	// runtime state.
+	// is strict rejection. Tolerant APIs may choose to drop returned buffers
+	// after close, but acquisition after close should still not recreate runtime
+	// state.
 	ClosedOperations PoolClosedOperationMode
 }
 

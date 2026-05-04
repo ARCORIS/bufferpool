@@ -56,8 +56,8 @@ func TestPoolPartitionCloseOrderRegistryBeforePool(t *testing.T) {
 	requirePartitionNoError(t, err)
 	buffer := lease.Buffer()
 
-	// Directly close the partition-owned registry to model the first phase of a
-	// future Partition shutdown. Releasing before Pool close should still hand the
+	// Directly close the partition-owned registry to model the first phase of
+	// partition shutdown. Releasing before Pool close should still hand the
 	// buffer back successfully.
 	requirePartitionNoError(t, partition.leases.Close())
 	requirePartitionNoError(t, partition.Release(lease, buffer))

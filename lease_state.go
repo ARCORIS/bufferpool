@@ -44,7 +44,7 @@ const (
 
 // String returns a stable diagnostic label for s.
 //
-// The labels are intended for tests, snapshots, logs, and future controller
+// The labels are intended for tests, snapshots, logs, and controller
 // diagnostics. They are not parsed by runtime logic.
 func (s LeaseState) String() string {
 	switch s {

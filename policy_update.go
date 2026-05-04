@@ -217,8 +217,8 @@ type PolicyUpdateDiffDiagnostics struct {
 	OwnershipChanged bool
 
 	// NeedsTrim reports that the candidate contracts retention and enables trim
-	// on policy shrink. It is a scheduling hint for future owner publication
-	// paths, not an instruction to run trim from the policy layer.
+	// on policy shrink. It is a scheduling hint for owner publication paths, not
+	// an instruction to run trim from the policy layer.
 	NeedsTrim bool
 }
 

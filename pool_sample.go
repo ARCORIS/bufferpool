@@ -16,8 +16,8 @@
 
 package bufferpool
 
-// poolCounterSample is the allocation-conscious aggregate sample intended for
-// future PoolPartition controller ticks.
+// poolCounterSample is the allocation-conscious aggregate sample used by
+// PoolPartition controller ticks.
 //
 // It avoids policy cloning and public class/shard slice allocation. The sample
 // is still observational: it reads owner counters, class counters, and shard

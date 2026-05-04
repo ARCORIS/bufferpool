@@ -26,7 +26,7 @@ package bufferpool
 // PartitionControllerReport describes one explicit controller tick.
 type PartitionControllerReport struct {
 	// Status is the lightweight retained controller-cycle status published for
-	// this manual TickInto attempt. Full diagnostic data remains in the report
+	// this TickInto attempt. Full diagnostic data remains in the report
 	// fields below; ControllerStatus keeps only generation and outcome counters.
 	Status PoolPartitionControllerStatus
 

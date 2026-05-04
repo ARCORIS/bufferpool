@@ -27,12 +27,12 @@ package bufferpool
 // cycle.
 //
 // The report records the observation, window projection, partition scores, and
-// retained-budget targets published by one manual TickInto call. It still does
-// not execute trim, scan shards directly, compute class EWMA, propagate
-// pressure, or start a controller loop.
+// retained-budget targets published by one TickInto call. It still does not
+// execute trim, scan shards directly, compute class EWMA, propagate pressure, or
+// start a scheduler loop.
 type PoolGroupCoordinatorReport struct {
 	// Status is the lightweight retained coordinator-cycle status published for
-	// this manual TickInto attempt. Full samples, scores, and budget diagnostics
+	// this TickInto attempt. Full samples, scores, and budget diagnostics
 	// remain in the report fields below and are not retained by ControllerStatus.
 	Status PoolGroupControllerStatus
 

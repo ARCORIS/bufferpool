@@ -74,8 +74,8 @@ func (p *Pool) GetSize(requestedSize Size) ([]byte, error) {
 //
 // Both Get and GetSize enter here so the receiver is checked once. The method
 // loads the runtime snapshot before planning and uses that same snapshot for the
-// whole operation, even if a future controller publishes a newer snapshot while
-// the call is running.
+// whole operation, even if control-plane publication installs a newer snapshot
+// while the call is running.
 //
 // Pure validation errors are returned before lifecycle admission. Valid
 // acquisition requests, including zero-size empty-buffer requests, enter the
@@ -159,9 +159,9 @@ type poolGetPlan struct {
 
 // planGet validates and routes one acquisition request against runtime.
 //
-// The returned plan is stable for the operation even if a future controller
-// publishes a newer runtime snapshot concurrently. The method performs only
-// pure checks, so it is safe to run before beginAcquireOperation.
+// The returned plan is stable for the operation even if control-plane
+// publication installs a newer runtime snapshot concurrently. The method
+// performs only pure checks, so it is safe to run before beginAcquireOperation.
 func (p *Pool) planGet(requestedSize Size, runtime *poolRuntimeSnapshot) (poolGetPlan, error) {
 	requestedSize, shouldContinue, err := p.normalizeGetRequest(requestedSize, runtime.Policy)
 	if err != nil || !shouldContinue {

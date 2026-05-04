@@ -41,11 +41,9 @@ const (
 	// DefaultConfigControllerEnabled controls whether owner configuration should
 	// start background control loops by default.
 	//
-	// The default is false because the initial public runtime should be safe and
-	// deterministic without hidden goroutines. A future PoolGroup or
-	// PoolPartition config may enable controller loops explicitly once adaptive
-	// budget redistribution, workload windows, pressure handling, and bounded
-	// trim execution exist.
+	// The default is false so construction remains safe and deterministic unless
+	// the caller explicitly opts into PoolPartition or PoolGroup scheduling.
+	// Manual Tick and TickInto stay available regardless of this default.
 	DefaultConfigControllerEnabled = false
 
 	// DefaultConfigValidatePolicy controls whether construction config should
@@ -61,9 +59,9 @@ const (
 	// remove retained buffers after the owner has stopped new operations.
 	//
 	// This is a construction/lifecycle default, not a trim-policy target. The
-	// trim policy controls ordinary background/corrective trim behavior. Close
-	// behavior belongs to owner lifecycle because strong cleanup requires first
-	// blocking new get/put operations and only then clearing retained storage.
+	// trim policy controls ordinary corrective trim behavior. Close behavior
+	// belongs to owner lifecycle because strong cleanup requires first blocking
+	// new get/put operations and only then clearing retained storage.
 	DefaultConfigTrimOnClose = true
 
 	// DefaultConfigRejectOperationsAfterClose controls the default behavior for
@@ -77,8 +75,8 @@ const (
 )
 
 const (
-	// DefaultConfigControllerInterval is the default cadence for future
-	// partition-controller cycles.
+	// DefaultConfigControllerInterval is the default opt-in scheduler cadence for
+	// owner controller/coordinator cycles.
 	//
 	// Controller cycles are cold-path work: snapshot harvesting, window delta
 	// computation, budget publication, pressure observation, and trim scheduling.
@@ -86,33 +84,33 @@ const (
 	// is policy behavior; controller cadence is owner runtime scheduling.
 	DefaultConfigControllerInterval time.Duration = time.Second
 
-	// DefaultConfigControllerShutdownTimeout is the default maximum time a future
-	// owner should wait for controller shutdown during close.
+	// DefaultConfigControllerShutdownTimeout is the default maximum time an owner
+	// config should reserve for scheduler shutdown during close.
 	//
 	// The value is intentionally conservative. Shutdown should not block
-	// indefinitely if a background controller is enabled in a future group or
-	// partition config.
+	// indefinitely when an opt-in scheduler is enabled in group or partition
+	// config.
 	DefaultConfigControllerShutdownTimeout time.Duration = 5 * time.Second
 )
 
 const (
-	// DefaultConfigPoolName is the default diagnostic name for a pool when a
-	// future PoolConfig does not provide one.
+	// DefaultConfigPoolName is the default diagnostic name for a pool when config
+	// does not provide one.
 	//
 	// Names are diagnostic metadata only. They must not participate in buffer
 	// admission, class lookup, budget distribution, or ownership validation.
 	DefaultConfigPoolName = "default"
 
-	// DefaultConfigGroupName is the default diagnostic name for a group when a
-	// future GroupConfig does not provide one.
+	// DefaultConfigGroupName is the default diagnostic name for a group when
+	// config does not provide one.
 	//
 	// Names are intentionally separate from lifecycle identity. A runtime owner
-	// should not rely on a name for uniqueness unless a future registry explicitly
+	// should not rely on a name for uniqueness unless a registry explicitly
 	// enforces it.
 	DefaultConfigGroupName = "default"
 
-	// DefaultConfigPartitionNamePrefix is the default prefix used when future
-	// group construction creates unnamed partitions.
+	// DefaultConfigPartitionNamePrefix is the default prefix used when group
+	// construction creates unnamed partitions.
 	//
 	// A partition name is diagnostic metadata. Partition identity should still be
 	// represented by stable indexes or IDs owned by the group/partition registry.
@@ -146,18 +144,18 @@ func DefaultConfigProfile() PolicyProfile {
 	return PolicyProfileDefault
 }
 
-// DefaultConfigControllerPolicy returns whether future owner configs should
-// enable a controller loop when no explicit setting is provided.
+// DefaultConfigControllerPolicy returns whether owner configs should enable a
+// controller scheduler when no explicit setting is provided.
 //
 // A function is used instead of requiring callers to depend directly on the
-// constant. This leaves room for future owner-specific normalization without
-// changing the public construction helpers.
+// constant. This keeps owner-specific normalization behind the public
+// construction helpers.
 func DefaultConfigControllerPolicy() bool {
 	return DefaultConfigControllerEnabled
 }
 
-// DefaultConfigPolicyValidation returns whether future construction config
-// should validate the effective policy by default.
+// DefaultConfigPolicyValidation returns whether construction config should
+// validate the effective policy by default.
 //
 // This helper exists so PoolConfig, GroupConfig, and PartitionConfig
 // normalization can share the same default without duplicating policy-validation
@@ -196,8 +194,8 @@ func DefaultConfigControllerCadence() time.Duration {
 	return DefaultConfigControllerInterval
 }
 
-// DefaultConfigControllerStopTimeout returns the default controller shutdown
-// timeout for future owner configs.
+// DefaultConfigControllerStopTimeout returns the default controller scheduler
+// shutdown timeout for owner configs.
 func DefaultConfigControllerStopTimeout() time.Duration {
 	return DefaultConfigControllerShutdownTimeout
 }

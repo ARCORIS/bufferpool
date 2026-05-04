@@ -90,7 +90,7 @@ func TestMustNewLeaseRegistryPanics(t *testing.T) {
 }
 
 // TestLeaseRegistryClosePreventsAcquireButAllowsRelease verifies the shutdown
-// boundary expected by future PoolPartition/PoolGroup owners.
+// boundary expected by PoolPartition/PoolGroup owners.
 func TestLeaseRegistryClosePreventsAcquireButAllowsRelease(t *testing.T) {
 	t.Parallel()
 

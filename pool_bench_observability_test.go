@@ -22,7 +22,7 @@ import "testing"
 //
 // Snapshot is allowed to allocate because it returns caller-owned public DTOs.
 // Metrics and sampleCounters should avoid public class/shard allocation and are
-// the relevant paths for future PoolPartition controller ticks.
+// the relevant paths for PoolPartition controller ticks.
 
 // BenchmarkPoolSnapshot measures the public diagnostic snapshot path.
 func BenchmarkPoolSnapshot(b *testing.B) {
@@ -61,7 +61,7 @@ func BenchmarkPoolMetrics(b *testing.B) {
 }
 
 // BenchmarkPoolSampleCounters measures the allocation-conscious internal sample
-// path that future controllers should prefer over public Snapshot.
+// path used by controller-oriented Pool sampling instead of public Snapshot.
 func BenchmarkPoolSampleCounters(b *testing.B) {
 	for _, tc := range poolBenchmarkObservabilityCases() {
 		tc := tc

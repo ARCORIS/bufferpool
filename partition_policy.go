@@ -30,9 +30,9 @@ const (
 //
 // Pool Policy describes local retained-storage behavior. PartitionPolicy
 // describes how a partition samples owned Pools, interprets aggregate retained
-// plus active memory, and plans future control-plane work. PoolPartition is
-// manual by default; automatic controller ticks run only when Controller.Enabled
-// is explicitly true. Manual Tick and TickInto remain available regardless of
+// plus active memory, and plans control-plane work. PoolPartition is manual by
+// default; automatic controller ticks run only when Controller.Enabled is
+// explicitly true. Manual Tick and TickInto remain available regardless of
 // scheduler policy.
 type PartitionPolicy struct {
 	// Controller configures the partition-local controller scheduler. Disabled

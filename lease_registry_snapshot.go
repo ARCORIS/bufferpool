@@ -20,8 +20,8 @@ package bufferpool
 //
 // Snapshot copies active lease metadata while holding the registry lock and each
 // record lock in the same order used by release. It does not expose mutable
-// lease records or buffers. The result is useful for diagnostics and future
-// controller sampling, but it is not a global transaction across Pool storage.
+// lease records or buffers. The result is useful for diagnostics and controller
+// sampling, but it is not a global transaction across Pool storage.
 //
 // Active records, active gauges, and generation are sampled while the registry
 // lock is held. Pool-return handoff counters may still move after ownership

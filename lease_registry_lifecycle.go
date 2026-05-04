@@ -46,12 +46,12 @@ func (r *LeaseRegistry) IsClosed() bool {
 
 // Close prevents new acquisitions.
 //
-// Active leases are intentionally not force-released. A future Partition/Group
-// close sequence can use Snapshot to observe outstanding leases and decide
-// whether to wait, log, or force shutdown. Release remains allowed after Close.
-// Owners that want clean retained-storage handoff should close the registry
-// before closing its Pools; if a Pool is closed first, ownership release still
-// completes and the failed Pool handoff is recorded diagnostically.
+// Active leases are intentionally not force-released. Partition/Group close
+// sequences can use Snapshot to observe outstanding leases and decide whether to
+// wait, log, or force shutdown. Release remains allowed after Close. Owners that
+// want clean retained-storage handoff should close the registry before closing
+// its Pools; if a Pool is closed first, ownership release still completes and
+// the failed Pool handoff is recorded diagnostically.
 // Concurrent Close callers wait on the registry mutex so only one caller
 // publishes Closed and advances generation. If Closing is already visible after
 // the mutex is owned, Close finishes that already-started shutdown.

@@ -188,7 +188,7 @@ func (p *Pool) shardSelectorFor(class SizeClass) shardSelector {
 //
 // The algorithm starts from SoftRetainedBytes, caps every class by the policy's
 // byte and buffer limits, and redistributes unused bytes among classes that
-// still have spare capacity. It is intentionally static: future controllers may
+// still have spare capacity. It is intentionally static: controller cycles may
 // publish workload-aware budgets later, but Pool construction must not hide an
 // adaptive control loop.
 func poolInitialBudgetAssignments(policy Policy, classes []classState) []uint64 {

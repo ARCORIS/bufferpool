@@ -35,8 +35,8 @@ func (g *PoolGroup) Tick() (PoolGroupCoordinatorReport, error) {
 // TickInto is serialized with hard Close through runtimeMu because it advances
 // the group generation and publishes partition budget targets through the group
 // ownership boundary. It reuses dst.Sample.Partitions and report slice capacity.
-// A nil dst is a no-op after receiver and lifecycle validation. This is a
-// manual foreground call, not a scheduler tick from a background goroutine. dst
+// A nil dst is a no-op after receiver and lifecycle validation. Direct callers
+// and the opt-in scheduler both enter this same foreground coordinator path. dst
 // must not be shared by concurrent callers without external synchronization.
 //
 // A group skipped status means the coordinator found no group-level budget
@@ -82,7 +82,7 @@ func (g *PoolGroup) TickInto(dst *PoolGroupCoordinatorReport) error {
 	return nil
 }
 
-// ControllerStatus returns the lightweight status for the last manual group
+// ControllerStatus returns the lightweight status for the last group
 // coordinator cycle.
 //
 // The accessor is safe after Close and returns a copy. It does not sample

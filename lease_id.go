@@ -20,8 +20,8 @@ import "strconv"
 
 // LeaseID identifies one checked-out buffer lease within a LeaseRegistry.
 //
-// LeaseID is intentionally registry-local. A future PoolPartition may expose
-// both registry and pool context around a lease id, but the id by itself is not
+// LeaseID is intentionally registry-local. PoolPartition and PoolGroup expose
+// registry and Pool context around a lease id, but the id by itself is not
 // globally unique across registries, partitions, groups, processes, or program
 // restarts. Keeping this type small makes snapshots and tests easy to read while
 // avoiding a false global identity guarantee.

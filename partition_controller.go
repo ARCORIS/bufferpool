@@ -38,9 +38,10 @@ func (p *PoolPartition) Tick() (PartitionControllerReport, error) {
 // TickInto writes one explicit partition controller cycle into dst.
 //
 // TickInto has the same control semantics as Tick but reuses dst.Sample.Pools
-// capacity. A nil dst is a no-op after receiver and lifecycle validation. Like
-// Tick, this is a manual foreground call: it does not start background
-// goroutines, coordinate with PoolGroup, or redistribute group-level budgets.
+// capacity. A nil dst is a no-op after receiver and lifecycle validation.
+// Direct callers and the opt-in scheduler both enter this same foreground
+// controller path. TickInto itself never starts goroutines, coordinates with
+// PoolGroup, or redistributes group-level budgets.
 //
 // If budget publication returns an error, TickInto reports Failed, returns the
 // original error, and commits no controller state. If publication is a non-error
@@ -98,8 +99,8 @@ func (p *PoolPartition) TickInto(dst *PartitionControllerReport) error {
 	return nil
 }
 
-// ControllerStatus returns the lightweight status for the last manual
-// partition controller cycle.
+// ControllerStatus returns the lightweight status for the last partition
+// controller cycle.
 //
 // The accessor is safe after Close and returns a copy. It does not sample Pools,
 // publish budgets, execute trim, or retain the heavy report returned by TickInto.

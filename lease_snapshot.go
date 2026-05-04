@@ -21,8 +21,8 @@ import "time"
 // LeaseSnapshot is an observational view of one lease.
 //
 // Snapshots do not expose the buffer itself. They report ownership metadata that
-// helps future Partition/Group diagnostics understand in-use memory, release
-// timing, and ownership violations without leaking mutable caller data.
+// helps Partition/Group diagnostics understand in-use memory, release timing,
+// and ownership violations without leaking mutable caller data.
 type LeaseSnapshot struct {
 	// ID is the registry-local lease identifier.
 	ID LeaseID
@@ -79,8 +79,8 @@ func (s LeaseSnapshot) IsReleased() bool { return s.State == LeaseStateReleased 
 
 // LeaseRegistrySnapshot is an observational view of a LeaseRegistry.
 //
-// The snapshot is intended for diagnostics and future controller integration. It
-// is not a globally atomic transaction across all leases; each lease snapshot is
+// The snapshot is intended for diagnostics and controller sampling. It is not a
+// globally atomic transaction across all leases; each lease snapshot is
 // locally consistent under that lease record's lock. Generation advances when
 // registry-visible state changes, such as acquire, release, invalid release, and
 // close. It is local to one registry and must not be compared with Pool

@@ -26,9 +26,9 @@ const (
 //
 // LeaseConfig is intentionally separate from PoolConfig. Pool owns retained
 // storage and capacity-based admission. LeaseRegistry owns checked-out identity,
-// in-use accounting, and release validation. Future PoolPartition/PoolGroup
-// wiring can derive both configs from a broader runtime policy without making
-// Pool itself a controller.
+// in-use accounting, and release validation. PoolPartition/PoolGroup wiring
+// derives both configs from broader runtime policy without making Pool itself a
+// controller.
 type LeaseConfig struct {
 	// Ownership defines lease validation and checked-out accounting behavior.
 	//
@@ -49,9 +49,9 @@ func DefaultLeaseConfig() LeaseConfig {
 
 // LeaseConfigFromOwnershipPolicy creates a LeaseConfig from ownership policy.
 //
-// This helper keeps call sites readable when a future PoolPartition or tests
-// derive lease-registry behavior from a broader Policy value. The returned
-// config still goes through Normalize and Validate during registry construction.
+// This helper keeps call sites readable when PoolPartition or tests derive
+// lease-registry behavior from a broader Policy value. The returned config still
+// goes through Normalize and Validate during registry construction.
 func LeaseConfigFromOwnershipPolicy(policy OwnershipPolicy) LeaseConfig {
 	return LeaseConfig{Ownership: policy}
 }
@@ -82,6 +82,6 @@ func (c LeaseConfig) Validate() error {
 // IsZero reports whether c contains no explicit values.
 //
 // A zero config is accepted by NewLeaseRegistry after normalization. The helper
-// is useful for tests and future config composition code that needs to
-// distinguish caller-provided ownership settings from default strict behavior.
+// is useful for tests and config composition code that needs to distinguish
+// caller-provided ownership settings from default strict behavior.
 func (c LeaseConfig) IsZero() bool { return c.Ownership.IsZero() }

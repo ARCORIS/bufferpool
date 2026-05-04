@@ -22,7 +22,7 @@ package bufferpool
 // Bare []byte Put is intentionally capacity-admitted only. It cannot prove
 // origin, checked-out identity, repeated release, in-use bytes, or origin-class
 // growth. Modes that require those invariants must be implemented through Lease
-// and LeaseRegistry or through a future Partition/Group ownership layer.
+// and LeaseRegistry or through Partition/Group ownership layers.
 func ownershipModeRequiresLease(mode OwnershipMode) bool {
 	return mode == OwnershipModeAccounting || mode == OwnershipModeStrict
 }

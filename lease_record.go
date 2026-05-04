@@ -82,7 +82,7 @@ type leaseRecord struct {
 // snapshot returns a locally consistent observational view of the record.
 //
 // The snapshot does not include the buffer itself. It is safe for diagnostics
-// and future controller sampling without exposing mutable caller-owned memory.
+// and controller sampling without exposing mutable caller-owned memory.
 func (r *leaseRecord) snapshot() LeaseSnapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()

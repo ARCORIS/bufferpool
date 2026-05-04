@@ -40,8 +40,8 @@ type controllerSchedulerTicker interface {
 
 // controllerSchedulerTickerFactory constructs a ticker for one scheduler start.
 //
-// Factories are start-scoped rather than stored globally so future owners can
-// supply deterministic tickers in tests while production code keeps the default
+// Factories are start-scoped rather than stored globally so owner tests can
+// supply deterministic tickers while production code keeps the default
 // time.NewTicker-backed implementation.
 type controllerSchedulerTickerFactory func(time.Duration) controllerSchedulerTicker
 
@@ -63,9 +63,9 @@ type controllerSchedulerStartInput struct {
 	Tick func() error
 
 	// IsClosedError classifies owner-close errors. Closed-owner errors stop the
-	// scheduler because no future foreground cycles can be accepted. Other errors
-	// are ignored here because Tick/TickInto already publish retained lightweight
-	// status and return full diagnostics to direct callers.
+	// scheduler because later foreground cycles cannot be accepted. Other errors
+	// are ignored here because Tick/TickInto already publish retained
+	// lightweight status and return full diagnostics to direct callers.
 	IsClosedError func(error) bool
 
 	// TickerFactory overrides the production ticker for deterministic tests. A
@@ -142,8 +142,8 @@ func (r *controllerSchedulerRuntime) Start(input controllerSchedulerStartInput) 
 // exit. Stop is idempotent and can be called before Start.
 //
 // The method closes only the scheduler-owned stop channel while holding mu, then
-// releases mu before waiting on done. That ordering is important for future
-// owner integration: callers must not hold owner locks that Tick may need while
+// releases mu before waiting on done. That ordering is important for owner
+// integration: callers must not hold owner locks that Tick may need while
 // waiting for Stop, and Stop itself must not hold the scheduler mutex across the
 // goroutine exit path.
 func (r *controllerSchedulerRuntime) Stop() {
@@ -165,7 +165,7 @@ func (r *controllerSchedulerRuntime) Stop() {
 // isRunning reports whether a scheduler goroutine is currently active.
 //
 // This is intentionally internal. It exists to support deterministic unit tests
-// and future owner assertions without exposing scheduler state as public API.
+// and owner assertions without exposing scheduler state as public API.
 func (r *controllerSchedulerRuntime) isRunning() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -119,7 +119,7 @@ func MustNewLeaseRegistry(config LeaseConfig) *LeaseRegistry {
 // Config returns a copy of the normalized registry config.
 //
 // LeaseConfig currently contains no mutable slice or map fields. Returning it by
-// value is still treated as a defensive boundary so future config fields can
+// value is still treated as a defensive boundary so additional config fields can
 // preserve the same accessor contract.
 func (r *LeaseRegistry) Config() LeaseConfig {
 	r.mustBeInitialized()

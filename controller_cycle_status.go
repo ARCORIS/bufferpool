@@ -112,8 +112,8 @@ func (s ControllerCycleStatus) String() string {
 // The snapshot is generation-based on purpose. It keeps no heavy report data,
 // score diagnostics, samples, trim candidates, windows, maps, or slices. Full
 // controller reports are still returned by TickInto; this value only answers
-// whether the last manual cycle applied, skipped, failed, or was rejected before
-// overlap.
+// whether the last controller cycle applied, skipped, failed, or was rejected
+// before overlap.
 //
 // This is not an owner lifecycle snapshot. PoolPartition.Lifecycle,
 // PoolGroup.Lifecycle, and IsClosed remain the source of truth for owner
@@ -145,7 +145,7 @@ type ControllerCycleStatusSnapshot struct {
 
 	// ConsecutiveUnpublished counts adjacent diagnostic-only cycles. These are
 	// not failures, but they are visible because repeated non-publication is a
-	// useful generation-based freshness signal for future foreground orchestration.
+	// useful generation-based freshness signal for foreground orchestration.
 	ConsecutiveUnpublished uint64
 
 	// FailureReason is empty on success and a stable machine-readable reason for
