@@ -55,14 +55,13 @@ type PoolGroupPolicy struct {
 // PoolGroupCoordinatorPolicy configures opt-in automatic group coordinator ticks.
 //
 // The scheduler is disabled by default. When enabled, PoolGroup starts an
-// owner-local scheduler after construction is fully initialized; each scheduled
-// event calls TickInto and discards the full report after TickInto publishes its
-// lightweight ControllerStatus. The group scheduler does not tick partitions
-// automatically, does not scan Pool shard/class internals, does not execute Pool
-// trim directly, and does not replace manual foreground Tick/TickInto calls.
-// Live PublishPolicy updates reject coordinator scheduler mode or interval
-// changes in the current integration so construction remains the only activation
-// point.
+// owner-local scheduler after construction or a later PublishPolicy update; each
+// scheduled event calls TickInto and discards the full report after TickInto
+// publishes its lightweight ControllerStatus. The group scheduler does not tick
+// partitions automatically, does not scan Pool shard/class internals, does not
+// execute Pool trim directly, and does not replace manual foreground Tick/TickInto
+// calls. PublishPolicy may enable, disable, or retime this owner-local scheduler
+// while keeping scheduling opt-in and disabled by default.
 type PoolGroupCoordinatorPolicy struct {
 	// Enabled starts the opt-in group-level coordinator scheduler.
 	Enabled bool
@@ -108,9 +107,8 @@ func (p PoolGroupPolicy) Validate() error {
 }
 
 // validate checks scheduler-specific policy separately from budget, pressure,
-// and score configuration. Construction may use Enabled=true to start the
-// coordinator scheduler; live PublishPolicy updates still reject scheduler mode
-// changes separately.
+// and score configuration. Construction and PublishPolicy may both use
+// Enabled=true to start or keep the scheduler running.
 func (p PoolGroupCoordinatorPolicy) validate() error {
 	if p.Enabled {
 		if p.TickInterval <= 0 {

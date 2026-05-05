@@ -18,27 +18,16 @@ package bufferpool
 
 import "errors"
 
-// startCoordinatorScheduler starts the opt-in group-level coordinator scheduler.
+// startCoordinatorScheduler starts the opt-in group-level coordinator scheduler
+// from construction policy.
 //
-// The scheduler is construction-time only in the current integration. It is
-// started after the group is fully initialized and active, and it dispatches
-// through schedulerTick so scheduled cycles use exactly the same TickInto path
-// as manual callers. A disabled coordinator policy is a no-op and keeps the
-// default manual group behavior unchanged. PublishPolicy intentionally does not
-// use this helper; live scheduler enable, disable, and interval retiming are not
-// part of the current owner policy contract.
+// Construction and PublishPolicy are both scheduler activation paths, but both
+// use the same schedulerTick wrapper so scheduled cycles enter the exact
+// TickInto path used by manual callers. A disabled coordinator policy is a no-op
+// and keeps default group behavior manual.
 func (g *PoolGroup) startCoordinatorScheduler(tickerFactory controllerSchedulerTickerFactory) error {
 	policy := g.config.Policy.Normalize().Coordinator
-	if !policy.Enabled {
-		return nil
-	}
-
-	return g.coordinatorScheduler.Start(controllerSchedulerStartInput{
-		Interval:      policy.TickInterval,
-		Tick:          g.schedulerTick,
-		IsClosedError: func(err error) bool { return errors.Is(err, ErrClosed) },
-		TickerFactory: tickerFactory,
-	})
+	return g.startCoordinatorSchedulerForPolicy(policy, tickerFactory)
 }
 
 // stopCoordinatorScheduler stops the group-level coordinator scheduler.
@@ -50,6 +39,59 @@ func (g *PoolGroup) startCoordinatorScheduler(tickerFactory controllerSchedulerT
 // partitions.
 func (g *PoolGroup) stopCoordinatorScheduler() {
 	g.coordinatorScheduler.Stop()
+}
+
+func (g *PoolGroup) startCoordinatorSchedulerForPolicy(
+	policy PoolGroupCoordinatorPolicy,
+	tickerFactory controllerSchedulerTickerFactory,
+) error {
+	policy = PoolGroupPolicy{Coordinator: policy}.Normalize().Coordinator
+	if !policy.Enabled {
+		return nil
+	}
+
+	return g.coordinatorScheduler.Start(g.coordinatorSchedulerStartInput(policy, tickerFactory))
+}
+
+func (g *PoolGroup) prepareCoordinatorSchedulerStart(
+	policy PoolGroupCoordinatorPolicy,
+) (controllerSchedulerPreparedStart, error) {
+	policy = PoolGroupPolicy{Coordinator: policy}.Normalize().Coordinator
+	return prepareControllerSchedulerStart(g.coordinatorSchedulerStartInput(policy, g.coordinatorSchedulerTickerFactory))
+}
+
+func (g *PoolGroup) coordinatorSchedulerStartInput(
+	policy PoolGroupCoordinatorPolicy,
+	tickerFactory controllerSchedulerTickerFactory,
+) controllerSchedulerStartInput {
+	return controllerSchedulerStartInput{
+		Interval:      policy.TickInterval,
+		Tick:          g.schedulerTick,
+		IsClosedError: func(err error) bool { return errors.Is(err, ErrClosed) },
+		TickerFactory: tickerFactory,
+	}
+}
+
+// applyCoordinatorSchedulerPolicyChange runs after policy publication releases
+// runtimeMu. Disable and retime can wait for Stop here without deadlocking a
+// scheduled TickInto that needs runtimeMu.RLock.
+func (g *PoolGroup) applyCoordinatorSchedulerPolicyChange(
+	change schedulerPolicyChange,
+	prepared controllerSchedulerPreparedStart,
+) error {
+	switch change.Kind {
+	case schedulerPolicyChangeNone:
+		return nil
+	case schedulerPolicyChangeEnable:
+		return g.coordinatorScheduler.startPrepared(prepared)
+	case schedulerPolicyChangeDisable:
+		g.stopCoordinatorScheduler()
+		return nil
+	case schedulerPolicyChangeRetime:
+		return g.coordinatorScheduler.replacePrepared(prepared)
+	default:
+		return newError(ErrInvalidPolicy, policyUpdateFailureSchedulerChange)
+	}
 }
 
 // schedulerTick performs one scheduled group coordinator cycle.

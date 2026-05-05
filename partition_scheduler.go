@@ -18,27 +18,16 @@ package bufferpool
 
 import "errors"
 
-// startControllerScheduler starts the opt-in partition-local controller scheduler.
+// startControllerScheduler starts the opt-in partition-local controller
+// scheduler from construction policy.
 //
-// The scheduler is construction-time only in the current integration. It is
-// started after the partition is fully initialized and active, and it dispatches
-// through schedulerTick so scheduled cycles use exactly the same TickInto path
-// as manual callers. A disabled controller policy is a no-op and keeps the
-// default manual partition behavior unchanged. PublishPolicy intentionally does
-// not use this helper; live scheduler enable, disable, and interval retiming are
-// not part of the current owner policy contract.
+// Construction and PublishPolicy are both scheduler activation paths, but both
+// use the same schedulerTick wrapper so scheduled cycles enter the exact
+// TickInto path used by manual callers. A disabled controller policy is a no-op
+// and keeps default partition behavior manual.
 func (p *PoolPartition) startControllerScheduler(tickerFactory controllerSchedulerTickerFactory) error {
 	policy := p.config.Policy.Normalize().Controller
-	if !policy.Enabled {
-		return nil
-	}
-
-	return p.controllerScheduler.Start(controllerSchedulerStartInput{
-		Interval:      policy.TickInterval,
-		Tick:          p.schedulerTick,
-		IsClosedError: func(err error) bool { return errors.Is(err, ErrClosed) },
-		TickerFactory: tickerFactory,
-	})
+	return p.startControllerSchedulerForPolicy(policy, tickerFactory)
 }
 
 // stopControllerScheduler stops the partition-local controller scheduler.
@@ -50,6 +39,59 @@ func (p *PoolPartition) startControllerScheduler(tickerFactory controllerSchedul
 // safely acquire foregroundMu and clean up child resources.
 func (p *PoolPartition) stopControllerScheduler() {
 	p.controllerScheduler.Stop()
+}
+
+func (p *PoolPartition) startControllerSchedulerForPolicy(
+	policy PartitionControllerPolicy,
+	tickerFactory controllerSchedulerTickerFactory,
+) error {
+	policy = PartitionPolicy{Controller: policy}.Normalize().Controller
+	if !policy.Enabled {
+		return nil
+	}
+
+	return p.controllerScheduler.Start(p.controllerSchedulerStartInput(policy, tickerFactory))
+}
+
+func (p *PoolPartition) prepareControllerSchedulerStart(
+	policy PartitionControllerPolicy,
+) (controllerSchedulerPreparedStart, error) {
+	policy = PartitionPolicy{Controller: policy}.Normalize().Controller
+	return prepareControllerSchedulerStart(p.controllerSchedulerStartInput(policy, p.controllerSchedulerTickerFactory))
+}
+
+func (p *PoolPartition) controllerSchedulerStartInput(
+	policy PartitionControllerPolicy,
+	tickerFactory controllerSchedulerTickerFactory,
+) controllerSchedulerStartInput {
+	return controllerSchedulerStartInput{
+		Interval:      policy.TickInterval,
+		Tick:          p.schedulerTick,
+		IsClosedError: func(err error) bool { return errors.Is(err, ErrClosed) },
+		TickerFactory: tickerFactory,
+	}
+}
+
+// applyControllerSchedulerPolicyChange runs after policy publication releases
+// foreground/controller locks. Disable and retime can wait for Stop here without
+// deadlocking a scheduled TickInto that needs those owner locks.
+func (p *PoolPartition) applyControllerSchedulerPolicyChange(
+	change schedulerPolicyChange,
+	prepared controllerSchedulerPreparedStart,
+) error {
+	switch change.Kind {
+	case schedulerPolicyChangeNone:
+		return nil
+	case schedulerPolicyChangeEnable:
+		return p.controllerScheduler.startPrepared(prepared)
+	case schedulerPolicyChangeDisable:
+		p.stopControllerScheduler()
+		return nil
+	case schedulerPolicyChangeRetime:
+		return p.controllerScheduler.replacePrepared(prepared)
+	default:
+		return newError(ErrInvalidPolicy, policyUpdateFailureSchedulerChange)
+	}
 }
 
 // schedulerTick performs one scheduled partition controller cycle.

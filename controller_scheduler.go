@@ -73,6 +73,11 @@ type controllerSchedulerStartInput struct {
 	TickerFactory controllerSchedulerTickerFactory
 }
 
+type controllerSchedulerPreparedStart struct {
+	input  controllerSchedulerStartInput
+	ticker controllerSchedulerTicker
+}
+
 // controllerSchedulerRuntime is an owner-local internal scheduler primitive.
 //
 // It only owns start/stop mechanics and ticker dispatch. It does not interpret
@@ -82,9 +87,9 @@ type controllerSchedulerStartInput struct {
 // validation and calls Stop before cleanup locks that Tick may need.
 //
 // The primitive can be started again after Stop because that is a lifecycle-safe
-// property of the internal runtime. Owner-level live scheduler toggles remain a
-// separate policy contract and are intentionally rejected by PublishPolicy in
-// the current integration.
+// property of the internal runtime. PoolPartition and PoolGroup use that
+// property for owner-local PublishPolicy reconfiguration while still routing all
+// scheduled work through TickInto.
 type controllerSchedulerRuntime struct {
 	mu       sync.Mutex
 	running  bool
@@ -101,12 +106,43 @@ type controllerSchedulerRuntime struct {
 // path is explicit because silently starting a second loop would overlap owner
 // controller cycles and would make shutdown ownership ambiguous.
 func (r *controllerSchedulerRuntime) Start(input controllerSchedulerStartInput) error {
+	r.mu.Lock()
+	running := r.running
+	r.mu.Unlock()
+	if running {
+		return newError(ErrInvalidOptions, errControllerSchedulerAlreadyRunning)
+	}
+
+	prepared, err := prepareControllerSchedulerStart(input)
+	if err != nil {
+		return err
+	}
+
+	return r.startPrepared(prepared)
+}
+
+// Replace prepares a new scheduler run before stopping the current one, then
+// swaps the runtime to the new ticker and interval.
+//
+// The caller must not hold owner locks that Tick may need. Replace waits for the
+// old goroutine to exit through Stop, then starts the already-prepared run so a
+// bad ticker factory cannot stop a working scheduler before validation fails.
+func (r *controllerSchedulerRuntime) Replace(input controllerSchedulerStartInput) error {
+	prepared, err := prepareControllerSchedulerStart(input)
+	if err != nil {
+		return err
+	}
+
+	return r.replacePrepared(prepared)
+}
+
+func prepareControllerSchedulerStart(input controllerSchedulerStartInput) (controllerSchedulerPreparedStart, error) {
 	if input.Interval <= 0 {
-		return newError(ErrInvalidOptions, errControllerSchedulerInvalidInterval)
+		return controllerSchedulerPreparedStart{}, newError(ErrInvalidOptions, errControllerSchedulerInvalidInterval)
 	}
 
 	if input.Tick == nil {
-		return newError(ErrInvalidOptions, errControllerSchedulerNilTick)
+		return controllerSchedulerPreparedStart{}, newError(ErrInvalidOptions, errControllerSchedulerNilTick)
 	}
 
 	tickerFactory := input.TickerFactory
@@ -114,16 +150,25 @@ func (r *controllerSchedulerRuntime) Start(input controllerSchedulerStartInput) 
 		tickerFactory = newControllerSchedulerTicker
 	}
 
+	ticker := tickerFactory(input.Interval)
+	if ticker == nil {
+		return controllerSchedulerPreparedStart{}, newError(ErrInvalidOptions, errControllerSchedulerNilTicker)
+	}
+
+	input.TickerFactory = tickerFactory
+	return controllerSchedulerPreparedStart{
+		input:  input,
+		ticker: ticker,
+	}, nil
+}
+
+func (r *controllerSchedulerRuntime) startPrepared(prepared controllerSchedulerPreparedStart) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	if r.running {
+		prepared.ticker.Stop()
 		return newError(ErrInvalidOptions, errControllerSchedulerAlreadyRunning)
-	}
-
-	ticker := tickerFactory(input.Interval)
-	if ticker == nil {
-		return newError(ErrInvalidOptions, errControllerSchedulerNilTicker)
 	}
 
 	stop := make(chan struct{})
@@ -134,8 +179,13 @@ func (r *controllerSchedulerRuntime) Start(input controllerSchedulerStartInput) 
 	r.stop = stop
 	r.done = done
 
-	go r.run(input.Tick, input.IsClosedError, ticker, stop, done)
+	go r.run(prepared.input.Tick, prepared.input.IsClosedError, prepared.ticker, stop, done)
 	return nil
+}
+
+func (r *controllerSchedulerRuntime) replacePrepared(prepared controllerSchedulerPreparedStart) error {
+	r.Stop()
+	return r.startPrepared(prepared)
 }
 
 // Stop requests scheduler shutdown and waits for the scheduler goroutine to

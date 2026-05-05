@@ -264,8 +264,8 @@ func TestControllerSchedulerRuntimeDoesNotRetainReportState(t *testing.T) {
 
 // TestControllerSchedulerRuntimeCanRestartAfterStop documents the distinction
 // between internal runtime mechanics and owner policy. The primitive can safely
-// Start after Stop; PoolPartition and PoolGroup still reject live scheduler
-// toggles through PublishPolicy.
+// Start after Stop; PoolPartition and PoolGroup use the same runtime property
+// for owner-local live PublishPolicy reconfiguration.
 func TestControllerSchedulerRuntimeCanRestartAfterStop(t *testing.T) {
 	var runtime controllerSchedulerRuntime
 	firstTicker := newManualControllerSchedulerTicker()

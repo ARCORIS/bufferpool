@@ -35,8 +35,9 @@ const (
 // serialized with hard Close by runtimeMu, preserves the current pressure
 // signal, may publish a new immutable group runtime policy snapshot, and may
 // publish retained-budget targets into owned PoolPartitions. It never scans Pool
-// shards, never executes Pool trim, never calls Pool.Get or Pool.Put, never
-// computes class EWMA, and never starts background work.
+// shards, never executes Pool trim, never calls Pool.Get or Pool.Put, and never
+// computes class EWMA. Scheduler changes are owner-local and are applied after
+// publication releases locks that scheduled TickInto may need.
 type PoolGroupPolicyPublicationResult struct {
 	// PreviousGeneration is the group runtime-policy generation observed before
 	// the publication attempt.
@@ -104,7 +105,9 @@ type PoolGroupPolicyPublicationResult struct {
 // transaction: no rollback is attempted, and internal corruption still remains
 // an internal invariant failure. The guarantee is narrower and intentional:
 // ordinary validation, infeasible budget, closed-child, and Pool-control
-// admission failures are detected before group runtime publication.
+// admission failures are detected before group runtime publication. Live
+// scheduler enable, disable, and retime changes are planned with the policy
+// update and applied after runtimeMu is released.
 // UpdatePolicy is the error-only compatibility wrapper.
 func (g *PoolGroup) PublishPolicy(policy PoolGroupPolicy) (PoolGroupPolicyPublicationResult, error) {
 	g.mustBeInitialized()
@@ -118,25 +121,50 @@ func (g *PoolGroup) PublishPolicy(policy PoolGroupPolicy) (PoolGroupPolicyPublic
 		return result, err
 	}
 
+	g.schedulerReconfigMu.Lock()
+	defer g.schedulerReconfigMu.Unlock()
+
+	result, schedulerChange, preparedScheduler, err := g.publishPolicyAndPlanSchedulerReconfiguration(normalized)
+	if err != nil {
+		return result, err
+	}
+
+	if err := g.applyCoordinatorSchedulerPolicyChange(schedulerChange, preparedScheduler); err != nil {
+		result.FailureReason = policyUpdateFailureReasonForSchedulerChange(schedulerChange)
+		return result, err
+	}
+
+	return result, nil
+}
+
+func (g *PoolGroup) publishPolicyAndPlanSchedulerReconfiguration(
+	normalized PoolGroupPolicy,
+) (
+	PoolGroupPolicyPublicationResult,
+	schedulerPolicyChange,
+	controllerSchedulerPreparedStart,
+	error,
+) {
+	result := newPoolGroupPolicyPublicationResult(g.currentRuntimeSnapshot(), normalized)
+
 	// Serialize live publication with group Close, group TickInto, and other
-	// group-level runtime snapshot mutations.
+	// group-level runtime snapshot mutations. Scheduler Stop is intentionally
+	// applied later, after runtimeMu is released.
 	g.runtimeMu.Lock()
 	defer g.runtimeMu.Unlock()
 
 	if !g.lifecycle.AllowsWork() {
 		result.FailureReason = policyUpdateFailureClosed
-		return result, newError(ErrClosed, errGroupClosed)
+		return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, newError(ErrClosed, errGroupClosed)
 	}
 
 	runtime := g.currentRuntimeSnapshot()
 	result = newPoolGroupPolicyPublicationResult(runtime, normalized)
 	if err := validateGroupPolicyPublicationCandidate(normalized, &result); err != nil {
-		return result, err
+		return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
 	}
 
-	if err := validateGroupPolicySchedulerPublicationCompatibility(runtime.Policy, normalized, &result); err != nil {
-		return result, err
-	}
+	schedulerChange := classifyGroupSchedulerPolicyChange(runtime.Policy.Coordinator, normalized.Coordinator)
 
 	// Build group-to-partition targets without mutating the group or children.
 	// Infeasible hard-budget targets are reported here and never published.
@@ -145,7 +173,7 @@ func (g *PoolGroup) PublishPolicy(policy PoolGroupPolicy) (PoolGroupPolicyPublic
 	result.BudgetPublication = budgetBatch.report
 	if budgetErr != nil {
 		result.FailureReason = policyUpdateFailureInvalid
-		return result, budgetErr
+		return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, budgetErr
 	}
 
 	shouldPublishBudget := groupPolicyHasRetainedTarget(normalized)
@@ -155,12 +183,18 @@ func (g *PoolGroup) PublishPolicy(policy PoolGroupPolicy) (PoolGroupPolicyPublic
 			if result.BudgetPublication.FailureReason == "" {
 				result.BudgetPublication.FailureReason = policyUpdateFailureInfeasibleBudget
 			}
-			return result, newError(ErrInvalidPolicy, result.BudgetPublication.FailureReason)
+			return result,
+				schedulerPolicyChange{},
+				controllerSchedulerPreparedStart{},
+				newError(ErrInvalidPolicy, result.BudgetPublication.FailureReason)
 		}
 		if len(budgetBatch.report.SkippedPartitions) > 0 {
 			result.SkippedPartitions = append(result.SkippedPartitions[:0], budgetBatch.report.SkippedPartitions...)
 			result.FailureReason = policyUpdateFailureSkippedChild
-			return result, newError(ErrClosed, policyUpdateFailureSkippedChild)
+			return result,
+				schedulerPolicyChange{},
+				controllerSchedulerPreparedStart{},
+				newError(ErrClosed, policyUpdateFailureSkippedChild)
 		}
 
 		result.FailureReason = policyUpdateFailureInvalid
@@ -168,7 +202,10 @@ func (g *PoolGroup) PublishPolicy(policy PoolGroupPolicy) (PoolGroupPolicyPublic
 			result.BudgetPublication.FailureReason = policyUpdateFailureInvalid
 		}
 
-		return result, newError(ErrInvalidPolicy, result.BudgetPublication.FailureReason)
+		return result,
+			schedulerPolicyChange{},
+			controllerSchedulerPreparedStart{},
+			newError(ErrInvalidPolicy, result.BudgetPublication.FailureReason)
 	}
 
 	if shouldPublishBudget {
@@ -179,7 +216,7 @@ func (g *PoolGroup) PublishPolicy(policy PoolGroupPolicy) (PoolGroupPolicyPublic
 			result.SkippedPartitions = append(result.SkippedPartitions[:0], budgetBatch.report.SkippedPartitions...)
 			result.BudgetPublication = budgetBatch.report
 			result.FailureReason = policyUpdateFailureSkippedChild
-			return result, err
+			return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
 		}
 		defer budgetBatch.endPartitionForegroundOperations()
 
@@ -193,7 +230,7 @@ func (g *PoolGroup) PublishPolicy(policy PoolGroupPolicy) (PoolGroupPolicyPublic
 			if result.FailureReason == "" {
 				result.FailureReason = policyUpdateFailureInvalid
 			}
-			return result, err
+			return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
 		}
 
 		result.BudgetPublication = budgetBatch.report
@@ -203,7 +240,10 @@ func (g *PoolGroup) PublishPolicy(policy PoolGroupPolicy) (PoolGroupPolicyPublic
 				if result.BudgetPublication.FailureReason == "" {
 					result.BudgetPublication.FailureReason = policyUpdateFailureInfeasibleBudget
 				}
-				return result, newError(ErrInvalidPolicy, result.BudgetPublication.FailureReason)
+				return result,
+					schedulerPolicyChange{},
+					controllerSchedulerPreparedStart{},
+					newError(ErrInvalidPolicy, result.BudgetPublication.FailureReason)
 			}
 			if len(budgetBatch.report.SkippedPartitions) > 0 {
 				result.SkippedPartitions = append(result.SkippedPartitions[:0], budgetBatch.report.SkippedPartitions...)
@@ -211,7 +251,10 @@ func (g *PoolGroup) PublishPolicy(policy PoolGroupPolicy) (PoolGroupPolicyPublic
 				if result.FailureReason == "" {
 					result.FailureReason = policyUpdateFailureSkippedChild
 				}
-				return result, newError(ErrInvalidPolicy, result.FailureReason)
+				return result,
+					schedulerPolicyChange{},
+					controllerSchedulerPreparedStart{},
+					newError(ErrInvalidPolicy, result.FailureReason)
 			}
 
 			result.FailureReason = policyUpdateFailureInvalid
@@ -219,7 +262,10 @@ func (g *PoolGroup) PublishPolicy(policy PoolGroupPolicy) (PoolGroupPolicyPublic
 				result.BudgetPublication.FailureReason = policyUpdateFailureInvalid
 			}
 
-			return result, newError(ErrInvalidPolicy, result.BudgetPublication.FailureReason)
+			return result,
+				schedulerPolicyChange{},
+				controllerSchedulerPreparedStart{},
+				newError(ErrInvalidPolicy, result.BudgetPublication.FailureReason)
 		}
 
 		if err := budgetBatch.beginPoolControlOperations(); err != nil {
@@ -229,9 +275,19 @@ func (g *PoolGroup) PublishPolicy(policy PoolGroupPolicy) (PoolGroupPolicyPublic
 			if result.FailureReason == "" {
 				result.FailureReason = policyUpdateFailureSkippedChild
 			}
-			return result, err
+			return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
 		}
 		defer budgetBatch.endPoolControlOperations()
+	}
+
+	var preparedScheduler controllerSchedulerPreparedStart
+	if schedulerChange.needsPreparedStart() {
+		var err error
+		preparedScheduler, err = g.prepareCoordinatorSchedulerStart(normalized.Coordinator)
+		if err != nil {
+			result.FailureReason = policyUpdateFailureReasonForSchedulerChange(schedulerChange)
+			return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
+		}
 	}
 
 	// Runtime publication is the owner-visible commit point. The later apply
@@ -249,14 +305,17 @@ func (g *PoolGroup) PublishPolicy(policy PoolGroupPolicy) (PoolGroupPolicyPublic
 		result.SkippedPartitions = append(result.SkippedPartitions[:0], result.BudgetPublication.SkippedPartitions...)
 		if !result.BudgetPublication.Published {
 			result.FailureReason = policyUpdateFailureSkippedChild
-			return result, newError(ErrClosed, policyUpdateFailureSkippedChild)
+			return result,
+				schedulerPolicyChange{},
+				controllerSchedulerPreparedStart{},
+				newError(ErrClosed, policyUpdateFailureSkippedChild)
 		}
 	} else {
 		result.BudgetPublication = budgetBatch.report
 	}
 
 	result.Published = true
-	return result, nil
+	return result, schedulerChange, preparedScheduler, nil
 }
 
 // UpdatePolicy publishes policy and returns only the operation error.
@@ -302,30 +361,6 @@ func validateGroupPolicyPublicationCandidate(
 	}
 
 	return nil
-}
-
-// validateGroupPolicySchedulerPublicationCompatibility rejects live coordinator
-// scheduler toggles for the current integration.
-//
-// PoolGroup starts the coordinator scheduler during construction and stops it
-// during Close. PublishPolicy can change retained-budget, pressure, and scoring
-// values, but it does not start, stop, or retime the scheduler because that
-// would change goroutine ownership after construction. Rejecting the diff keeps
-// scheduler policy observable and explicit instead of silently leaving the
-// previous scheduler runtime running.
-func validateGroupPolicySchedulerPublicationCompatibility(
-	previous PoolGroupPolicy,
-	next PoolGroupPolicy,
-	result *PoolGroupPolicyPublicationResult,
-) error {
-	previous = previous.Normalize()
-	next = next.Normalize()
-	if previous.Coordinator == next.Coordinator {
-		return nil
-	}
-
-	result.FailureReason = policyUpdateFailureSchedulerChange
-	return newError(ErrInvalidPolicy, policyUpdateFailureSchedulerChange)
 }
 
 // classifyGroupPolicyUpdate maps group policy differences into shared

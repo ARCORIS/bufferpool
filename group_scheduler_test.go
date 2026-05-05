@@ -444,7 +444,12 @@ func TestPoolGroupSchedulerDoesNotTouchPoolGetPutHotPath(t *testing.T) {
 		facts := parsePolicyPublicationASTFacts(t, file)
 		for _, forbidden := range []string{
 			"controllerSchedulerRuntime",
+			"controllerSchedulerTicker",
+			"controllerSchedulerStartInput",
+			"schedulerReconfig",
 			"coordinatorScheduler",
+			"startCoordinatorScheduler",
+			"stopCoordinatorScheduler",
 			"scheduler",
 			"Ticker",
 			"TickInterval",
@@ -520,6 +525,24 @@ func TestPoolGroupSchedulerCallsOnlyTickIntoAST(t *testing.T) {
 	}
 }
 
+func TestGroupSchedulerPolicyUpdateDoesNotTouchPoolHotPath(t *testing.T) {
+	facts := parsePolicyPublicationASTFacts(t, "group_policy_update.go")
+	for _, forbidden := range []string{"Get", "Put", "Trim", "TrimClass", "TrimShard", "classState", "bucket", "shard"} {
+		if facts.hasCall(forbidden) || facts.hasSelector(forbidden) {
+			t.Fatalf("group_policy_update.go AST references %q; group scheduler reconfiguration must stay above Pool internals", forbidden)
+		}
+	}
+}
+
+func TestGroupSchedulerPolicyUpdateDoesNotManagePartitionSchedulers(t *testing.T) {
+	facts := parsePolicyPublicationASTFacts(t, "group_policy_update.go")
+	for _, forbidden := range []string{"startControllerScheduler", "stopControllerScheduler", "controllerScheduler"} {
+		if facts.hasIdentifier(forbidden) || facts.hasCall(forbidden) || facts.hasSelector(forbidden) {
+			t.Fatalf("group_policy_update.go AST references %q; group policy update must not manage partition schedulers", forbidden)
+		}
+	}
+}
+
 // TestPoolGroupSchedulerDoesNotStartPartitionSchedulers verifies group
 // scheduler opt-in does not cascade into partition scheduler opt-in. Each
 // partition remains governed by its own PartitionPolicy.Controller.Enabled.
@@ -533,116 +556,260 @@ func TestPoolGroupSchedulerDoesNotStartPartitionSchedulers(t *testing.T) {
 	}
 }
 
-// TestPoolGroupPublishPolicyDoesNotSilentlyStartScheduler verifies that
-// PublishPolicy rejects a live enable attempt instead of starting goroutines
-// after construction.
-func TestPoolGroupPublishPolicyDoesNotSilentlyStartScheduler(t *testing.T) {
-	group := testNewPoolGroup(t, "alpha")
+func TestPoolGroupPublishPolicyEnablesScheduler(t *testing.T) {
+	group, factory := newGroupWithRecordingSchedulerTickerFactory(t, testGroupConfig("alpha"))
 	policy := group.Policy()
 	policy.Coordinator.Enabled = true
-	policy.Coordinator.TickInterval = defaultGroupCoordinatorTickInterval
+	policy.Coordinator.TickInterval = time.Second
 
 	result, err := group.PublishPolicy(policy)
-	requireGroupErrorIs(t, err, ErrInvalidPolicy)
-	if result.FailureReason != policyUpdateFailureSchedulerChange || result.RuntimePublished {
-		t.Fatalf("PublishPolicy(enable scheduler) = %+v, want scheduler-change rejection before runtime publication", result)
+	requireGroupSchedulerNoError(t, err)
+
+	if !result.Published || !result.RuntimePublished || result.Policy.Coordinator != policy.Coordinator {
+		t.Fatalf("PublishPolicy(enable scheduler) = %+v, want published enabled policy", result)
 	}
-	if group.coordinatorScheduler.isRunning() {
-		t.Fatal("PublishPolicy scheduler enable change started scheduler")
+	if !group.coordinatorScheduler.isRunning() {
+		t.Fatal("PublishPolicy enable did not start group scheduler")
+	}
+	if got := factory.interval(t, 0); got != time.Second {
+		t.Fatalf("enabled scheduler interval = %s, want %s", got, time.Second)
 	}
 }
 
-// TestPoolGroupPublishPolicyRejectsSchedulerEnableChange pins the compatibility
-// decision separately from the runtime side-effect assertion: scheduler
-// enablement is construction-time policy in the current integration.
-func TestPoolGroupPublishPolicyRejectsSchedulerEnableChange(t *testing.T) {
-	group := testNewPoolGroup(t, "alpha")
+func TestPoolGroupPublishPolicyEnableSchedulerRunsTick(t *testing.T) {
+	group, factory := newGroupWithRecordingSchedulerTickerFactory(t, testGroupConfig("alpha"))
 	policy := group.Policy()
 	policy.Coordinator.Enabled = true
-	policy.Coordinator.TickInterval = defaultGroupCoordinatorTickInterval
-
-	result, err := group.PublishPolicy(policy)
-	requireGroupErrorIs(t, err, ErrInvalidPolicy)
-	if result.FailureReason != policyUpdateFailureSchedulerChange || result.RuntimePublished {
-		t.Fatalf("PublishPolicy(enable scheduler) = %+v, want scheduler-change rejection before runtime publication", result)
-	}
-}
-
-// TestPoolGroupPublishPolicyRejectsSchedulerModeChange verifies any live
-// scheduler mode change is rejected before runtime publication.
-func TestPoolGroupPublishPolicyRejectsSchedulerModeChange(t *testing.T) {
-	group := testNewPoolGroup(t, "alpha")
-	policy := group.Policy()
-	policy.Coordinator.Enabled = true
-	policy.Coordinator.TickInterval = defaultGroupCoordinatorTickInterval
-
-	result, err := group.PublishPolicy(policy)
-	requireGroupErrorIs(t, err, ErrInvalidPolicy)
-	if result.FailureReason != policyUpdateFailureSchedulerChange || result.RuntimePublished {
-		t.Fatalf("PublishPolicy(mode change) = %+v, want scheduler-change rejection before runtime publication", result)
-	}
-}
-
-// TestPoolGroupPublishPolicyDoesNotStartScheduler pins the live-enable
-// side-effect invariant.
-func TestPoolGroupPublishPolicyDoesNotStartScheduler(t *testing.T) {
-	group := testNewPoolGroup(t, "alpha")
-	policy := group.Policy()
-	policy.Coordinator.Enabled = true
-	policy.Coordinator.TickInterval = defaultGroupCoordinatorTickInterval
+	policy.Coordinator.TickInterval = time.Second
 
 	_, err := group.PublishPolicy(policy)
-	requireGroupErrorIs(t, err, ErrInvalidPolicy)
-	assertPoolGroupSchedulerStopped(t, group, "PublishPolicy rejected enable")
+	requireGroupSchedulerNoError(t, err)
+
+	factory.ticker(t, 0).tick()
+	status := waitForGroupSchedulerStatus(t, group, func(status ControllerCycleStatusSnapshot) bool {
+		return status.Status == ControllerCycleStatusSkipped
+	})
+	if status.AttemptGeneration.IsZero() {
+		t.Fatalf("scheduler status after live enable = %+v, want skipped tick", status)
+	}
 }
 
-// TestPoolGroupPublishPolicyRejectsSchedulerIntervalChange verifies that a
-// running group scheduler cannot be retimed through live policy publication in
-// the current integration.
-func TestPoolGroupPublishPolicyRejectsSchedulerIntervalChange(t *testing.T) {
-	group, _ := newScheduledGroupWithManualTicker(t, time.Second, "alpha")
+func TestPoolGroupPublishPolicyDisablesScheduler(t *testing.T) {
+	group, ticker := newScheduledGroupWithManualTicker(t, time.Second, "alpha")
+	policy := group.Policy()
+	policy.Coordinator = PoolGroupCoordinatorPolicy{}
+
+	result, err := group.PublishPolicy(policy)
+	requireGroupSchedulerNoError(t, err)
+
+	if !result.Published || result.Policy.Coordinator.Enabled {
+		t.Fatalf("PublishPolicy(disable scheduler) = %+v, want disabled policy", result)
+	}
+	assertPoolGroupSchedulerStopped(t, group, "PublishPolicy disabled group")
+	assertManualControllerSchedulerTickerStopped(t, ticker)
+}
+
+func TestPoolGroupPublishPolicyRetimesScheduler(t *testing.T) {
+	config := schedulerGroupConfig(time.Second, "alpha")
+	group, factory := newGroupWithRecordingSchedulerTickerFactory(t, config)
+	oldTicker := factory.ticker(t, 0)
 	policy := group.Policy()
 	policy.Coordinator.TickInterval = 2 * time.Second
 
 	result, err := group.PublishPolicy(policy)
-	requireGroupErrorIs(t, err, ErrInvalidPolicy)
-	if result.FailureReason != policyUpdateFailureSchedulerChange || result.RuntimePublished {
-		t.Fatalf("PublishPolicy(interval change) = %+v, want scheduler-change rejection before runtime publication", result)
+	requireGroupSchedulerNoError(t, err)
+
+	if !result.Published || result.Policy.Coordinator.TickInterval != 2*time.Second {
+		t.Fatalf("PublishPolicy(retime scheduler) = %+v, want retimed policy", result)
 	}
-	if !group.coordinatorScheduler.isRunning() {
-		t.Fatal("PublishPolicy interval change stopped existing scheduler")
+	assertManualControllerSchedulerTickerStopped(t, oldTicker)
+	if got := factory.interval(t, 1); got != 2*time.Second {
+		t.Fatalf("retimed scheduler interval = %s, want %s", got, 2*time.Second)
 	}
+
+	factory.ticker(t, 1).tick()
+	_ = waitForGroupSchedulerStatus(t, group, func(status ControllerCycleStatusSnapshot) bool {
+		return status.Status == ControllerCycleStatusSkipped
+	})
 }
 
-// TestPoolGroupPublishPolicyDoesNotSilentlyStopScheduler verifies that
-// PublishPolicy rejects a live disable attempt and leaves the construction-time
-// scheduler state unchanged.
-func TestPoolGroupPublishPolicyDoesNotSilentlyStopScheduler(t *testing.T) {
-	group, _ := newScheduledGroupWithManualTicker(t, time.Second, "alpha")
+func TestPoolGroupPublishPolicyRejectsDormantSchedulerInterval(t *testing.T) {
+	group, _ := newGroupWithRecordingSchedulerTickerFactory(t, testGroupConfig("alpha"))
 	policy := group.Policy()
-	policy.Coordinator = PoolGroupCoordinatorPolicy{}
+	policy.Coordinator.TickInterval = time.Second
 
 	result, err := group.PublishPolicy(policy)
 	requireGroupErrorIs(t, err, ErrInvalidPolicy)
-	if result.FailureReason != policyUpdateFailureSchedulerChange || result.RuntimePublished {
-		t.Fatalf("PublishPolicy(disable scheduler) = %+v, want scheduler-change rejection before runtime publication", result)
-	}
-	if !group.coordinatorScheduler.isRunning() {
-		t.Fatal("PublishPolicy scheduler disable change stopped scheduler")
+	if result.RuntimePublished || group.coordinatorScheduler.isRunning() {
+		t.Fatalf("PublishPolicy(dormant interval) = %+v, want no runtime publication and stopped scheduler", result)
 	}
 }
 
-// TestPoolGroupPublishPolicyDoesNotStopScheduler pins the live-disable
-// side-effect invariant.
-func TestPoolGroupPublishPolicyDoesNotStopScheduler(t *testing.T) {
+func TestPoolGroupPublishPolicyRejectsNegativeSchedulerInterval(t *testing.T) {
+	group, _ := newGroupWithRecordingSchedulerTickerFactory(t, testGroupConfig("alpha"))
+	policy := group.Policy()
+	policy.Coordinator.Enabled = true
+	policy.Coordinator.TickInterval = -time.Second
+
+	result, err := group.PublishPolicy(policy)
+	requireGroupErrorIs(t, err, ErrInvalidPolicy)
+	if result.RuntimePublished || group.coordinatorScheduler.isRunning() {
+		t.Fatalf("PublishPolicy(negative interval) = %+v, want no runtime publication and stopped scheduler", result)
+	}
+}
+
+func TestPoolGroupPublishPolicySchedulerStartFailureReportsStableReason(t *testing.T) {
+	group, err := newPoolGroupWithCoordinatorSchedulerTickerFactory(
+		testGroupConfig("alpha"),
+		func(time.Duration) controllerSchedulerTicker { return nil },
+	)
+	requireGroupSchedulerNoError(t, err)
+	t.Cleanup(func() { requireGroupSchedulerNoError(t, group.Close()) })
+
+	policy := group.Policy()
+	policy.Coordinator.Enabled = true
+	policy.Coordinator.TickInterval = time.Second
+
+	result, err := group.PublishPolicy(policy)
+	requireGroupErrorIs(t, err, ErrInvalidOptions)
+	if result.FailureReason != policyUpdateFailureSchedulerStartFailed || result.RuntimePublished {
+		t.Fatalf("PublishPolicy(start failure) = %+v, want stable scheduler start failure before runtime publication", result)
+	}
+}
+
+func TestPoolGroupPublishPolicyEnableManualTickOverlap(t *testing.T) {
+	group, factory := newGroupWithRecordingSchedulerTickerFactory(t, testGroupConfig("alpha"))
+	policy := group.Policy()
+	policy.Coordinator.Enabled = true
+	policy.Coordinator.TickInterval = time.Second
+
+	_, err := group.PublishPolicy(policy)
+	requireGroupSchedulerNoError(t, err)
+
+	group.coordinator.mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			group.coordinator.mu.Unlock()
+		}
+	}()
+	factory.ticker(t, 0).tick()
+
+	waitForControllerCycleGateRunning(t, "live-enabled group scheduler", group.coordinator.cycleGate.isRunning)
+
+	var report PoolGroupCoordinatorReport
+	requireGroupNoError(t, group.TickInto(&report))
+	if report.Status.Status != ControllerCycleStatusAlreadyRunning {
+		t.Fatalf("manual TickInto during live-enabled scheduled tick status = %+v, want already running", report.Status)
+	}
+
+	group.coordinator.mu.Unlock()
+	locked = false
+}
+
+func TestPoolGroupPublishPolicySchedulerEnableCloseRace(t *testing.T) {
+	group, _ := newGroupWithRecordingSchedulerTickerFactory(t, testGroupConfig("alpha"))
+	policy := group.Policy()
+	policy.Coordinator.Enabled = true
+	policy.Coordinator.TickInterval = time.Second
+
+	err := runGroupSchedulerPolicyCloseRace(t, group, policy)
+	if err != nil && !errors.Is(err, ErrClosed) {
+		t.Fatalf("PublishPolicy(enable) race error = %v, want nil or ErrClosed", err)
+	}
+	assertPoolGroupSchedulerStopped(t, group, "group after enable/close race")
+}
+
+func TestPoolGroupPublishPolicySchedulerDisableCloseRace(t *testing.T) {
 	group, _ := newScheduledGroupWithManualTicker(t, time.Second, "alpha")
 	policy := group.Policy()
 	policy.Coordinator = PoolGroupCoordinatorPolicy{}
 
+	err := runGroupSchedulerPolicyCloseRace(t, group, policy)
+	if err != nil && !errors.Is(err, ErrClosed) {
+		t.Fatalf("PublishPolicy(disable) race error = %v, want nil or ErrClosed", err)
+	}
+	assertPoolGroupSchedulerStopped(t, group, "group after disable/close race")
+}
+
+func TestPoolGroupPublishPolicySchedulerRetimeCloseRace(t *testing.T) {
+	group, _ := newScheduledGroupWithManualTicker(t, time.Second, "alpha")
+	policy := group.Policy()
+	policy.Coordinator.TickInterval = 2 * time.Second
+
+	err := runGroupSchedulerPolicyCloseRace(t, group, policy)
+	if err != nil && !errors.Is(err, ErrClosed) {
+		t.Fatalf("PublishPolicy(retime) race error = %v, want nil or ErrClosed", err)
+	}
+	assertPoolGroupSchedulerStopped(t, group, "group after retime/close race")
+}
+
+func TestPoolGroupSchedulerLiveEnableDoesNotRetainFullReports(t *testing.T) {
+	group, factory := newGroupWithRecordingSchedulerTickerFactory(t, testGroupConfig("alpha"))
+	policy := group.Policy()
+	policy.Coordinator.Enabled = true
+	policy.Coordinator.TickInterval = time.Second
+
 	_, err := group.PublishPolicy(policy)
-	requireGroupErrorIs(t, err, ErrInvalidPolicy)
-	if !group.coordinatorScheduler.isRunning() {
-		t.Fatal("PublishPolicy scheduler disable rejection stopped scheduler")
+	requireGroupSchedulerNoError(t, err)
+
+	factory.ticker(t, 0).tick()
+	_ = waitForGroupSchedulerStatus(t, group, func(status ControllerCycleStatusSnapshot) bool {
+		return status.Status == ControllerCycleStatusSkipped
+	})
+
+	assertPoolGroupDoesNotHaveReportFields(t)
+}
+
+func TestPoolGroupSchedulerRetimeDoesNotRetainFullReports(t *testing.T) {
+	config := schedulerGroupConfig(time.Second, "alpha")
+	group, factory := newGroupWithRecordingSchedulerTickerFactory(t, config)
+	policy := group.Policy()
+	policy.Coordinator.TickInterval = 2 * time.Second
+
+	_, err := group.PublishPolicy(policy)
+	requireGroupSchedulerNoError(t, err)
+
+	factory.ticker(t, 1).tick()
+	_ = waitForGroupSchedulerStatus(t, group, func(status ControllerCycleStatusSnapshot) bool {
+		return status.Status == ControllerCycleStatusSkipped
+	})
+
+	assertPoolGroupDoesNotHaveReportFields(t)
+}
+
+func TestPoolGroupPublishPolicySchedulerDoesNotStartPartitionSchedulers(t *testing.T) {
+	group, _ := newGroupWithRecordingSchedulerTickerFactory(t, testGroupConfig("alpha", "beta"))
+	policy := group.Policy()
+	policy.Coordinator.Enabled = true
+	policy.Coordinator.TickInterval = time.Second
+
+	_, err := group.PublishPolicy(policy)
+	requireGroupSchedulerNoError(t, err)
+
+	for _, entry := range group.registry.entries {
+		if entry.partition.controllerScheduler.isRunning() {
+			t.Fatalf("partition %q scheduler is running; group PublishPolicy must not start child schedulers", entry.name)
+		}
+	}
+}
+
+func TestPoolGroupPublishPolicySchedulerDoesNotStopPartitionSchedulers(t *testing.T) {
+	config := testGroupConfig("alpha")
+	config.Partitions[0].Config.Policy.Controller.Enabled = true
+	config.Partitions[0].Config.Policy.Controller.TickInterval = time.Second
+	group, _ := newGroupWithRecordingSchedulerTickerFactory(t, config)
+	policy := group.Policy()
+	policy.Coordinator.Enabled = true
+	policy.Coordinator.TickInterval = time.Second
+
+	_, err := group.PublishPolicy(policy)
+	requireGroupSchedulerNoError(t, err)
+
+	for _, entry := range group.registry.entries {
+		if !entry.partition.controllerScheduler.isRunning() {
+			t.Fatalf("partition %q scheduler stopped; group PublishPolicy must not stop child schedulers", entry.name)
+		}
 	}
 }
 
@@ -722,6 +889,68 @@ func BenchmarkPoolGroupSchedulerStatusReadWhileRunning(b *testing.B) {
 	}
 }
 
+func BenchmarkPoolGroupPublishPolicySchedulerEnable(b *testing.B) {
+	group, _ := newGroupWithRecordingSchedulerTickerFactory(b, testGroupConfig("alpha"))
+	enable := group.Policy()
+	enable.Coordinator.Enabled = true
+	enable.Coordinator.TickInterval = time.Second
+	disable := enable
+	disable.Coordinator = PoolGroupCoordinatorPolicy{}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, err := group.PublishPolicy(enable)
+		requireGroupSchedulerNoError(b, err)
+
+		b.StopTimer()
+		_, err = group.PublishPolicy(disable)
+		requireGroupSchedulerNoError(b, err)
+		b.StartTimer()
+	}
+}
+
+func BenchmarkPoolGroupPublishPolicySchedulerDisable(b *testing.B) {
+	group, _ := newGroupWithRecordingSchedulerTickerFactory(b, testGroupConfig("alpha"))
+	enable := group.Policy()
+	enable.Coordinator.Enabled = true
+	enable.Coordinator.TickInterval = time.Second
+	disable := enable
+	disable.Coordinator = PoolGroupCoordinatorPolicy{}
+	_, err := group.PublishPolicy(enable)
+	requireGroupSchedulerNoError(b, err)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_, err := group.PublishPolicy(disable)
+		requireGroupSchedulerNoError(b, err)
+
+		b.StopTimer()
+		_, err = group.PublishPolicy(enable)
+		requireGroupSchedulerNoError(b, err)
+		b.StartTimer()
+	}
+}
+
+func BenchmarkPoolGroupPublishPolicySchedulerRetime(b *testing.B) {
+	config := schedulerGroupConfig(time.Second, "alpha")
+	group, _ := newGroupWithRecordingSchedulerTickerFactory(b, config)
+	policy := group.Policy()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if policy.Coordinator.TickInterval == time.Second {
+			policy.Coordinator.TickInterval = 2 * time.Second
+		} else {
+			policy.Coordinator.TickInterval = time.Second
+		}
+		_, err := group.PublishPolicy(policy)
+		requireGroupSchedulerNoError(b, err)
+	}
+}
+
 // groupSchedulerTest is the shared test/benchmark surface needed by scheduler
 // helpers. It keeps helper code deterministic without depending on *testing.T
 // specifically.
@@ -781,6 +1010,50 @@ func newScheduledGroupWithManualTickerNoCleanup(
 	requireGroupSchedulerNoError(t, err)
 
 	return group, ticker
+}
+
+func newGroupWithRecordingSchedulerTickerFactory(
+	t groupSchedulerTest,
+	config PoolGroupConfig,
+) (*PoolGroup, *recordingControllerSchedulerTickerFactory) {
+	t.Helper()
+
+	factory := newRecordingControllerSchedulerTickerFactory()
+	group, err := newPoolGroupWithCoordinatorSchedulerTickerFactory(config, factory.factory)
+	requireGroupSchedulerNoError(t, err)
+	t.Cleanup(func() {
+		requireGroupSchedulerNoError(t, group.Close())
+	})
+
+	return group, factory
+}
+
+func runGroupSchedulerPolicyCloseRace(
+	t groupSchedulerTest,
+	group *PoolGroup,
+	policy PoolGroupPolicy,
+) error {
+	t.Helper()
+
+	start := make(chan struct{})
+	published := make(chan error, 1)
+	closed := make(chan error, 1)
+
+	go func() {
+		<-start
+		_, err := group.PublishPolicy(policy)
+		published <- err
+	}()
+	go func() {
+		<-start
+		closed <- group.Close()
+	}()
+
+	close(start)
+
+	publishErr := requireGroupSchedulerError(t, published, "PublishPolicy/Close race publication")
+	requireGroupSchedulerNoError(t, requireGroupSchedulerError(t, closed, "PublishPolicy/Close race close"))
+	return publishErr
 }
 
 // waitForGroupSchedulerStatus spins cooperatively until the retained

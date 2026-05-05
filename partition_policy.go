@@ -54,12 +54,12 @@ type PartitionPolicy struct {
 // PartitionControllerPolicy configures opt-in automatic partition controller ticks.
 //
 // The scheduler is disabled by default. When enabled, PoolPartition starts an
-// owner-local scheduler after construction is fully initialized; each scheduled
-// event calls TickInto and discards the full report after TickInto publishes its
-// lightweight ControllerStatus. The scheduler never enters Pool.Get or Pool.Put
-// and does not replace manual foreground Tick/TickInto calls. Live
-// PublishPolicy updates reject controller scheduler mode or interval changes in
-// the current integration so construction remains the only activation point.
+// owner-local scheduler after construction or a later PublishPolicy update; each
+// scheduled event calls TickInto and discards the full report after TickInto
+// publishes its lightweight ControllerStatus. The scheduler never enters
+// Pool.Get or Pool.Put and does not replace manual foreground Tick/TickInto
+// calls. PublishPolicy may enable, disable, or retime this owner-local scheduler
+// while keeping scheduling opt-in and disabled by default.
 type PartitionControllerPolicy struct {
 	// Enabled starts the opt-in partition-local controller scheduler.
 	Enabled bool
@@ -124,8 +124,8 @@ func (p PartitionPolicy) Validate() error {
 }
 
 // validate checks scheduler-specific policy without touching budget, pressure,
-// or trim validation. Construction may use Enabled=true to start the scheduler;
-// live PublishPolicy updates still reject scheduler mode changes separately.
+// or trim validation. Construction and PublishPolicy may both use Enabled=true
+// to start or keep the scheduler running.
 func (p PartitionControllerPolicy) validate() error {
 	if p.Enabled {
 		if p.TickInterval <= 0 {

@@ -38,8 +38,9 @@ const (
 // immutable partition runtime snapshot, project retained-budget contraction
 // into owned Pools, apply prevalidated Pool/class budget targets, and execute
 // bounded partition trim. It never rebuilds the partition registry, rebuilds
-// owned Pools, calls Pool.Get or Pool.Put, calls PoolGroup, starts background
-// scheduling, or forces active leases.
+// owned Pools, calls Pool.Get or Pool.Put, calls PoolGroup, or forces active
+// leases. Scheduler changes are owner-local and are applied after publication
+// releases locks that scheduled TickInto may need.
 type PoolPartitionPolicyPublicationResult struct {
 	// PreviousGeneration is the partition runtime-policy generation observed
 	// before the publication attempt.
@@ -112,7 +113,9 @@ type PoolPartitionPolicyPublicationResult struct {
 //
 // PublishPolicy is intentionally cold control-plane work. It does not call
 // Pool.Get or Pool.Put, does not rebuild owned Pools or the partition registry,
-// does not call PoolGroup, and does not force active leases.
+// does not call PoolGroup, and does not force active leases. Live scheduler
+// enable, disable, and retime changes are planned with the policy update and
+// applied after partition/controller locks are released.
 func (p *PoolPartition) PublishPolicy(policy PartitionPolicy) (PoolPartitionPolicyPublicationResult, error) {
 	p.mustBeInitialized()
 
@@ -125,12 +128,39 @@ func (p *PoolPartition) PublishPolicy(policy PartitionPolicy) (PoolPartitionPoli
 		return result, err
 	}
 
+	p.schedulerReconfigMu.Lock()
+	defer p.schedulerReconfigMu.Unlock()
+
+	result, schedulerChange, preparedScheduler, err := p.publishPolicyAndPlanSchedulerReconfiguration(normalized)
+	if err != nil {
+		return result, err
+	}
+
+	if err := p.applyControllerSchedulerPolicyChange(schedulerChange, preparedScheduler); err != nil {
+		result.FailureReason = policyUpdateFailureReasonForSchedulerChange(schedulerChange)
+		return result, err
+	}
+
+	return result, nil
+}
+
+func (p *PoolPartition) publishPolicyAndPlanSchedulerReconfiguration(
+	normalized PartitionPolicy,
+) (
+	PoolPartitionPolicyPublicationResult,
+	schedulerPolicyChange,
+	controllerSchedulerPreparedStart,
+	error,
+) {
+	result := newPoolPartitionPolicyPublicationResult(p.currentRuntimeSnapshot(), normalized)
+
 	// The foreground gate serializes publication with hard Close; controller.mu
 	// then serializes publication with TickInto and other applied controller
-	// mutations.
+	// mutations. Scheduler Stop is intentionally applied later, after these locks
+	// are released.
 	if err := p.beginForegroundOperation(); err != nil {
 		result.FailureReason = policyUpdateFailureClosed
-		return result, err
+		return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
 	}
 	defer p.endForegroundOperation()
 
@@ -140,15 +170,13 @@ func (p *PoolPartition) PublishPolicy(policy PartitionPolicy) (PoolPartitionPoli
 	runtime := p.currentRuntimeSnapshot()
 	result = newPoolPartitionPolicyPublicationResult(runtime, normalized)
 	if err := validatePartitionPolicyPublicationCandidate(normalized, &result); err != nil {
-		return result, err
+		return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
 	}
 
-	if err := validatePartitionPolicySchedulerPublicationCompatibility(runtime.Policy, normalized, &result); err != nil {
-		return result, err
-	}
+	schedulerChange := classifyPartitionSchedulerPolicyChange(runtime.Policy.Controller, normalized.Controller)
 
 	if err := p.validateOwnedPoolRuntimePoliciesForPolicyPublication(&result); err != nil {
-		return result, err
+		return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
 	}
 
 	// Plan partition-to-Pool and Pool-to-class budget publication without
@@ -158,7 +186,7 @@ func (p *PoolPartition) PublishPolicy(policy PartitionPolicy) (PoolPartitionPoli
 	result.BudgetPublication = budgetBatch.report
 	if budgetErr != nil {
 		result.FailureReason = policyUpdateFailureInvalid
-		return result, budgetErr
+		return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, budgetErr
 	}
 
 	shouldPublishBudget := partitionPolicyHasRetainedTarget(normalized)
@@ -167,7 +195,10 @@ func (p *PoolPartition) PublishPolicy(policy PartitionPolicy) (PoolPartitionPoli
 		if result.BudgetPublication.FailureReason == "" {
 			result.BudgetPublication.FailureReason = policyUpdateFailureInfeasibleBudget
 		}
-		return result, newError(ErrInvalidPolicy, result.BudgetPublication.FailureReason)
+		return result,
+			schedulerPolicyChange{},
+			controllerSchedulerPreparedStart{},
+			newError(ErrInvalidPolicy, result.BudgetPublication.FailureReason)
 	}
 
 	if shouldPublishBudget {
@@ -177,9 +208,19 @@ func (p *PoolPartition) PublishPolicy(policy PartitionPolicy) (PoolPartitionPoli
 		if err := budgetBatch.beginPoolControlOperations(); err != nil {
 			result.BudgetPublication.FailureReason = policyUpdateFailureReasonForError(err, policyUpdateFailureClosed)
 			result.FailureReason = policyUpdateFailureClosed
-			return result, err
+			return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
 		}
 		defer budgetBatch.endPoolControlOperations()
+	}
+
+	var preparedScheduler controllerSchedulerPreparedStart
+	if schedulerChange.needsPreparedStart() {
+		var err error
+		preparedScheduler, err = p.prepareControllerSchedulerStart(normalized.Controller)
+		if err != nil {
+			result.FailureReason = policyUpdateFailureReasonForSchedulerChange(schedulerChange)
+			return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
+		}
 	}
 
 	// Publish the partition runtime policy with the existing pressure signal,
@@ -208,7 +249,7 @@ func (p *PoolPartition) PublishPolicy(policy PartitionPolicy) (PoolPartitionPoli
 		}
 	}
 
-	return result, nil
+	return result, schedulerChange, preparedScheduler, nil
 }
 
 // UpdatePolicy publishes policy and returns only the operation error.
@@ -254,30 +295,6 @@ func validatePartitionPolicyPublicationCandidate(
 	}
 
 	return nil
-}
-
-// validatePartitionPolicySchedulerPublicationCompatibility rejects live
-// scheduler toggles for the current integration.
-//
-// PoolPartition starts the controller scheduler during construction and stops it
-// during Close. PublishPolicy can change retained-budget, pressure, and trim
-// values, but it does not start, stop, or retime the scheduler because that
-// would change goroutine ownership after construction. Rejecting the diff keeps
-// scheduler policy observable and explicit instead of silently leaving the
-// previous scheduler runtime running.
-func validatePartitionPolicySchedulerPublicationCompatibility(
-	previous PartitionPolicy,
-	next PartitionPolicy,
-	result *PoolPartitionPolicyPublicationResult,
-) error {
-	previous = previous.Normalize()
-	next = next.Normalize()
-	if previous.Controller == next.Controller {
-		return nil
-	}
-
-	result.FailureReason = policyUpdateFailureSchedulerChange
-	return newError(ErrInvalidPolicy, policyUpdateFailureSchedulerChange)
 }
 
 // validateOwnedPoolRuntimePoliciesForPolicyPublication verifies that every

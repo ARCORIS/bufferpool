@@ -47,15 +47,19 @@ func (p *PoolPartition) IsClosed() bool { p.mustBeInitialized(); return p.lifecy
 //
 // This is not a graceful drain controller. It does not wait for active leases
 // beyond any previous CloseGracefully attempt, does not run background trim, and
-// does not coordinate with PoolGroup. If the opt-in controller scheduler is
-// running, Close stops it before taking foregroundMu for child cleanup so a
-// scheduled TickInto cannot deadlock behind the close gate while Close waits.
-// Close updates lifecycle state; it does not rewrite ControllerStatus unless a
-// later foreground TickInto observes the closed lifecycle and publishes Closed.
+// does not coordinate with PoolGroup. Close serializes with live PublishPolicy
+// scheduler reconfiguration, then stops any opt-in controller scheduler before
+// taking foregroundMu for child cleanup so a scheduled TickInto cannot deadlock
+// behind the close gate while Close waits. Close updates lifecycle state; it
+// does not rewrite ControllerStatus unless a later foreground TickInto observes
+// the closed lifecycle and publishes Closed.
 func (p *PoolPartition) Close() error {
 	p.mustBeInitialized()
 	p.closeMu.Lock()
 	defer p.closeMu.Unlock()
+
+	p.schedulerReconfigMu.Lock()
+	defer p.schedulerReconfigMu.Unlock()
 
 	p.stopControllerScheduler()
 

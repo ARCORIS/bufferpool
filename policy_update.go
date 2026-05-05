@@ -48,11 +48,17 @@ const (
 	// successfully publish policy state but fail during bounded cleanup.
 	policyUpdateFailureTrimFailed = "policy_update_trim_failed"
 
-	// policyUpdateFailureSchedulerChange reports live policy attempts that would
-	// start, stop, or retime a construction-time scheduler. Scheduler runtime is
-	// owner lifecycle state in the current integration, so live policy publication
-	// rejects those changes instead of silently changing goroutine ownership.
+	// policyUpdateFailureSchedulerChange reports an internal live scheduler
+	// reconfiguration mismatch.
 	policyUpdateFailureSchedulerChange = "policy_update_scheduler_change"
+
+	// policyUpdateFailureSchedulerStartFailed reports an owner-local scheduler
+	// start failure during live policy publication.
+	policyUpdateFailureSchedulerStartFailed = "policy_update_scheduler_start_failed"
+
+	// policyUpdateFailureSchedulerRetimeFailed reports an owner-local scheduler
+	// retime failure during live policy publication.
+	policyUpdateFailureSchedulerRetimeFailed = "policy_update_scheduler_retime_failed"
 )
 
 // policyUpdateFailureReasonForError maps an error class to stable publication
@@ -78,13 +84,26 @@ func policyUpdateFailureReasonForError(err error, fallback string) string {
 			policyUpdateFailureOwnershipChange,
 			policyUpdateFailureInfeasibleBudget,
 			policyUpdateFailureSkippedChild,
-			policyUpdateFailureSchedulerChange:
+			policyUpdateFailureSchedulerChange,
+			policyUpdateFailureSchedulerStartFailed,
+			policyUpdateFailureSchedulerRetimeFailed:
 			return fallback
 		default:
 			return policyUpdateFailureInvalid
 		}
 	}
 	return fallback
+}
+
+func policyUpdateFailureReasonForSchedulerChange(change schedulerPolicyChange) string {
+	switch change.Kind {
+	case schedulerPolicyChangeEnable:
+		return policyUpdateFailureSchedulerStartFailed
+	case schedulerPolicyChangeRetime:
+		return policyUpdateFailureSchedulerRetimeFailed
+	default:
+		return policyUpdateFailureSchedulerChange
+	}
 }
 
 // PolicyUpdateKind identifies one policy section affected by a live-update diff.

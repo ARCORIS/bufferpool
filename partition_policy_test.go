@@ -68,10 +68,9 @@ func TestDefaultPartitionPolicyIsManual(t *testing.T) {
 	requirePartitionNoError(t, policy.Validate())
 }
 
-// TestManualTickPolicyStillValid proves rejecting automatic scheduler policy
-// does not weaken the existing manual orchestration API. Both owners can still
-// run foreground Tick calls when their scheduler-reserved policy fields are
-// disabled.
+// TestManualTickPolicyStillValid proves opt-in scheduler policy does not weaken
+// the existing manual orchestration API. Both owners can still run foreground
+// Tick calls when their scheduler policy fields are disabled.
 func TestManualTickPolicyStillValid(t *testing.T) {
 	partition := testNewPoolPartition(t, "primary")
 	partitionReport, err := partition.Tick()

@@ -112,6 +112,16 @@ type PoolGroup struct {
 	// because Close owns group lifecycle and must stop scheduled ticks before
 	// child partitions are closed.
 	coordinatorScheduler controllerSchedulerRuntime
+
+	// schedulerReconfigMu serializes PublishPolicy scheduler enable, disable,
+	// retime, and Close shutdown. TickInto never takes this lock, so waiting for
+	// scheduler Stop cannot block behind itself through runtimeMu.RLock.
+	schedulerReconfigMu sync.Mutex
+
+	// coordinatorSchedulerTickerFactory is construction/test wiring reused by
+	// live PublishPolicy reconfiguration. A nil factory means production
+	// time.NewTicker-backed scheduling.
+	coordinatorSchedulerTickerFactory controllerSchedulerTickerFactory
 }
 
 // NewPoolGroup constructs and activates a PoolGroup.
@@ -171,11 +181,12 @@ func newPoolGroup(config PoolGroupConfig, tickerFactory controllerSchedulerTicke
 	normalized.Pools = nil
 
 	group := &PoolGroup{
-		name:           normalized.Name,
-		config:         cloneGroupConfig(normalized),
-		registry:       registry,
-		poolDirectory:  directory,
-		scoreEvaluator: NewPoolGroupScoreEvaluator(normalized.Policy.Score),
+		name:                              normalized.Name,
+		config:                            cloneGroupConfig(normalized),
+		registry:                          registry,
+		poolDirectory:                     directory,
+		scoreEvaluator:                    NewPoolGroupScoreEvaluator(normalized.Policy.Score),
+		coordinatorSchedulerTickerFactory: tickerFactory,
 	}
 
 	group.coordinator.init(normalized.Policy)

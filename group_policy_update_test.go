@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestPoolGroupPublishPolicyPublishesRuntimeSnapshot(t *testing.T) {
@@ -48,7 +49,7 @@ func TestPoolGroupPublishPolicyPublishesRuntimeSnapshot(t *testing.T) {
 func TestPoolGroupUpdatePolicyWrapperReturnsError(t *testing.T) {
 	group := newGroupPolicyUpdateGroup(t, "alpha")
 	policy := groupPolicyUpdatePolicy(KiB)
-	policy.Coordinator.Enabled = true
+	policy.Coordinator.TickInterval = time.Second
 
 	err := group.UpdatePolicy(policy)
 	requireGroupErrorIs(t, err, ErrInvalidPolicy)

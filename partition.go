@@ -95,6 +95,16 @@ type PoolPartition struct {
 	// child resources are cleaned up.
 	controllerScheduler controllerSchedulerRuntime
 
+	// schedulerReconfigMu serializes PublishPolicy scheduler enable, disable,
+	// retime, and Close shutdown. TickInto never takes this lock, so waiting for
+	// scheduler Stop cannot block behind itself through the controller path.
+	schedulerReconfigMu sync.Mutex
+
+	// controllerSchedulerTickerFactory is construction/test wiring reused by
+	// live PublishPolicy reconfiguration. A nil factory means production
+	// time.NewTicker-backed scheduling.
+	controllerSchedulerTickerFactory controllerSchedulerTickerFactory
+
 	// leases owns checked-out ownership records for partition acquisitions.
 	leases *LeaseRegistry
 }
@@ -142,11 +152,12 @@ func newPoolPartition(config PoolPartitionConfig, tickerFactory controllerSchedu
 	}
 
 	partition := &PoolPartition{
-		name:           normalized.Name,
-		config:         clonePartitionConfig(normalized),
-		registry:       registry,
-		activeRegistry: newPartitionActiveRegistry(registry.names),
-		leases:         leases,
+		name:                             normalized.Name,
+		config:                           clonePartitionConfig(normalized),
+		registry:                         registry,
+		activeRegistry:                   newPartitionActiveRegistry(registry.names),
+		controllerSchedulerTickerFactory: tickerFactory,
+		leases:                           leases,
 	}
 
 	partition.controller.init(clock.Default(), normalized.Policy)

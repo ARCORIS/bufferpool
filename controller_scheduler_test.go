@@ -93,6 +93,61 @@ func TestControllerSchedulerRuntimeStartWhileRunning(t *testing.T) {
 	}
 }
 
+func TestSchedulerPolicyChangeNoChangeDisabled(t *testing.T) {
+	change := classifyControllerSchedulerPolicyChange(false, 0, false, 0)
+	if change.Kind != schedulerPolicyChangeNone {
+		t.Fatalf("disabled no-change = %+v, want none", change)
+	}
+}
+
+func TestSchedulerPolicyChangeNoChangeEnabled(t *testing.T) {
+	change := classifyControllerSchedulerPolicyChange(true, time.Second, true, time.Second)
+	if change.Kind != schedulerPolicyChangeNone {
+		t.Fatalf("enabled no-change = %+v, want none", change)
+	}
+}
+
+func TestSchedulerPolicyChangeEnable(t *testing.T) {
+	change := classifyControllerSchedulerPolicyChange(false, 0, true, time.Second)
+	if change.Kind != schedulerPolicyChangeEnable {
+		t.Fatalf("enable change = %+v, want enable", change)
+	}
+}
+
+func TestSchedulerPolicyChangeDisable(t *testing.T) {
+	change := classifyControllerSchedulerPolicyChange(true, time.Second, false, 0)
+	if change.Kind != schedulerPolicyChangeDisable {
+		t.Fatalf("disable change = %+v, want disable", change)
+	}
+}
+
+func TestSchedulerPolicyChangeRetime(t *testing.T) {
+	change := classifyControllerSchedulerPolicyChange(true, time.Second, true, 2*time.Second)
+	if change.Kind != schedulerPolicyChangeRetime {
+		t.Fatalf("retime change = %+v, want retime", change)
+	}
+}
+
+func TestPartitionSchedulerPolicyChangeClassification(t *testing.T) {
+	previous := PartitionControllerPolicy{Enabled: true, TickInterval: time.Second}
+	next := PartitionControllerPolicy{Enabled: true, TickInterval: 2 * time.Second}
+
+	change := classifyPartitionSchedulerPolicyChange(previous, next)
+	if change.Kind != schedulerPolicyChangeRetime || change.PreviousInterval != time.Second || change.NextInterval != 2*time.Second {
+		t.Fatalf("partition scheduler change = %+v, want retime with intervals", change)
+	}
+}
+
+func TestPoolGroupSchedulerPolicyChangeClassification(t *testing.T) {
+	previous := PoolGroupCoordinatorPolicy{}
+	next := PoolGroupCoordinatorPolicy{Enabled: true}
+
+	change := classifyGroupSchedulerPolicyChange(previous, next)
+	if change.Kind != schedulerPolicyChangeEnable || change.NextInterval != defaultGroupCoordinatorTickInterval {
+		t.Fatalf("group scheduler change = %+v, want enable with default interval", change)
+	}
+}
+
 func TestControllerSchedulerRuntimeStopIsIdempotent(t *testing.T) {
 	var runtime controllerSchedulerRuntime
 	ticker := newManualControllerSchedulerTicker()
@@ -253,6 +308,55 @@ type manualControllerSchedulerTicker struct {
 	ch       chan time.Time
 	stopped  chan struct{}
 	stopOnce sync.Once
+}
+
+type recordingControllerSchedulerTickerFactory struct {
+	mu        sync.Mutex
+	tickers   []*manualControllerSchedulerTicker
+	intervals []time.Duration
+}
+
+func newRecordingControllerSchedulerTickerFactory() *recordingControllerSchedulerTickerFactory {
+	return &recordingControllerSchedulerTickerFactory{}
+}
+
+func (f *recordingControllerSchedulerTickerFactory) factory(interval time.Duration) controllerSchedulerTicker {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	ticker := newManualControllerSchedulerTicker()
+	f.tickers = append(f.tickers, ticker)
+	f.intervals = append(f.intervals, interval)
+	return ticker
+}
+
+func (f *recordingControllerSchedulerTickerFactory) ticker(t *testing.T, index int) *manualControllerSchedulerTicker {
+	t.Helper()
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if index < 0 || index >= len(f.tickers) {
+		t.Fatalf("recorded scheduler ticker index %d unavailable; have %d", index, len(f.tickers))
+	}
+	return f.tickers[index]
+}
+
+func (f *recordingControllerSchedulerTickerFactory) interval(t *testing.T, index int) time.Duration {
+	t.Helper()
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if index < 0 || index >= len(f.intervals) {
+		t.Fatalf("recorded scheduler interval index %d unavailable; have %d", index, len(f.intervals))
+	}
+	return f.intervals[index]
+}
+
+func (f *recordingControllerSchedulerTickerFactory) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return len(f.tickers)
 }
 
 func newManualControllerSchedulerTicker() *manualControllerSchedulerTicker {

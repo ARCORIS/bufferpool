@@ -33,21 +33,25 @@ func (g *PoolGroup) IsClosed() bool { g.mustBeInitialized(); return g.lifecycle.
 //
 // Close closes every group-owned PoolPartition and aggregates close errors.
 //
-// Close first stops the opt-in coordinator scheduler outside runtimeMu so a
-// scheduled TickInto cannot be blocked on runtimeMu.RLock while Close waits for
-// scheduler shutdown. It then owns runtimeMu so in-flight group-routed
-// foreground operations finish before Closing is published. BeginClose gates
-// cleanup: only the caller that moves the group into Closing closes child
-// partitions and publishes Closed. If Closing is already visible after runtimeMu
-// is owned, no other group Close cleanup can still be running, so this caller
-// may finish the already-started shutdown. Concurrent Close callers wait on
-// runtimeMu, then return nil without duplicating child cleanup. Close is not a
-// graceful drain controller, does not wait beyond partition Close behavior, and
-// does not coordinate physical trim. Close updates lifecycle state; it does not
-// rewrite ControllerStatus unless a later foreground TickInto observes the
-// closed lifecycle and publishes Closed.
+// Close first serializes with live PublishPolicy scheduler reconfiguration, then
+// stops any opt-in coordinator scheduler outside runtimeMu so a scheduled
+// TickInto cannot be blocked on runtimeMu.RLock while Close waits for scheduler
+// shutdown. It then owns runtimeMu so in-flight group-routed foreground
+// operations finish before Closing is published. BeginClose gates cleanup: only
+// the caller that moves the group into Closing closes child partitions and
+// publishes Closed. If Closing is already visible after runtimeMu is owned, no
+// other group Close cleanup can still be running, so this caller may finish the
+// already-started shutdown. Concurrent Close callers wait on runtimeMu, then
+// return nil without duplicating child cleanup. Close is not a graceful drain
+// controller, does not wait beyond partition Close behavior, and does not
+// coordinate physical trim. Close updates lifecycle state; it does not rewrite
+// ControllerStatus unless a later foreground TickInto observes the closed
+// lifecycle and publishes Closed.
 func (g *PoolGroup) Close() error {
 	g.mustBeInitialized()
+
+	g.schedulerReconfigMu.Lock()
+	defer g.schedulerReconfigMu.Unlock()
 
 	g.stopCoordinatorScheduler()
 
