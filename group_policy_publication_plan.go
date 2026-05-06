@@ -27,6 +27,8 @@ type groupPolicyPublicationPlan struct {
 	schedulerChange      schedulerPolicyChange
 	budgetBatch          groupPolicyPartitionBudgetBatch
 	shouldPublishBudget  bool
+	partitionsAdmitted   bool
+	controllersLocked    bool
 	poolControlsAdmitted bool
 }
 
@@ -95,8 +97,10 @@ func (g *PoolGroup) admitGroupPolicyChildPublicationControls(
 		result.FailureReason = policyUpdateFailureSkippedChild
 		return err
 	}
+	plan.partitionsAdmitted = true
 
 	plan.budgetBatch.lockPartitionControllers()
+	plan.controllersLocked = true
 
 	if err := plan.budgetBatch.planPartitionBudgetApplications(); err != nil {
 		result.SkippedPartitions = append(result.SkippedPartitions[:0], plan.budgetBatch.report.SkippedPartitions...)
@@ -162,14 +166,16 @@ func rejectUnpublishableGroupPolicyBudgetPublication(
 }
 
 func (g *PoolGroup) releaseGroupPolicyPublicationPlan(plan *groupPolicyPublicationPlan) {
-	if !plan.shouldPublishBudget {
-		return
-	}
-
 	if plan.poolControlsAdmitted {
 		plan.budgetBatch.endPoolControlOperations()
 		plan.poolControlsAdmitted = false
 	}
-	plan.budgetBatch.unlockPartitionControllers()
-	plan.budgetBatch.endPartitionForegroundOperations()
+	if plan.controllersLocked {
+		plan.budgetBatch.unlockPartitionControllers()
+		plan.controllersLocked = false
+	}
+	if plan.partitionsAdmitted {
+		plan.budgetBatch.endPartitionForegroundOperations()
+		plan.partitionsAdmitted = false
+	}
 }
