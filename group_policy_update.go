@@ -16,6 +16,8 @@
 
 package bufferpool
 
+import "time"
+
 // group_policy_update.go owns live PoolGroup policy publication. The flow is
 // validate the candidate, admit the group runtime gate, plan group-to-partition
 // budget publication, admit and lock children top-down, publish the group
@@ -68,6 +70,37 @@ type PoolGroupPolicyPublicationResult struct {
 	// rejection or observable partial publication.
 	FailureReason string
 
+	// SchedulerChange reports the owner-local scheduler reconfiguration planned
+	// by this publication attempt. Stable values are "none", "enable",
+	// "disable", and "retime".
+	SchedulerChange string
+
+	// SchedulerPreviousEnabled reports whether the previous runtime policy had
+	// the group-level coordinator scheduler enabled.
+	SchedulerPreviousEnabled bool
+
+	// SchedulerNextEnabled reports whether the candidate runtime policy enables
+	// the group-level coordinator scheduler.
+	SchedulerNextEnabled bool
+
+	// SchedulerPreviousInterval is the previous scheduler cadence after policy
+	// normalization.
+	SchedulerPreviousInterval time.Duration
+
+	// SchedulerNextInterval is the candidate scheduler cadence after policy
+	// normalization.
+	SchedulerNextInterval time.Duration
+
+	// SchedulerApplied reports whether PublishPolicy mutated the scheduler
+	// runtime. It is false for no-change attempts because no runtime scheduler
+	// mutation was needed.
+	SchedulerApplied bool
+
+	// SchedulerFailureReason is empty unless owner-local scheduler
+	// reconfiguration failed. It uses stable policy_update_* vocabulary and does
+	// not expose raw error text.
+	SchedulerFailureReason string
+
 	// Diff describes which group policy sections changed.
 	Diff PolicyUpdateDiffDiagnostics
 
@@ -107,8 +140,12 @@ type PoolGroupPolicyPublicationResult struct {
 // ordinary validation, infeasible budget, closed-child, and Pool-control
 // admission failures are detected before group runtime publication. Live
 // scheduler enable, disable, and retime changes are planned with the policy
-// update and applied after runtimeMu is released.
-// UpdatePolicy is the error-only compatibility wrapper.
+// update and applied after runtimeMu is released. Scheduler start and retime
+// prepare their ticker before runtime publication; the prepared ticker is either
+// transferred to the scheduler runtime on success or stopped on every later
+// error path. If a scheduler apply failure appears after runtime publication,
+// the report keeps RuntimePublished accurate and records stable scheduler
+// diagnostics instead of attempting rollback.
 func (g *PoolGroup) PublishPolicy(policy PoolGroupPolicy) (PoolGroupPolicyPublicationResult, error) {
 	g.mustBeInitialized()
 
@@ -129,8 +166,7 @@ func (g *PoolGroup) PublishPolicy(policy PoolGroupPolicy) (PoolGroupPolicyPublic
 		return result, err
 	}
 
-	if err := g.applyCoordinatorSchedulerPolicyChange(schedulerChange, preparedScheduler); err != nil {
-		result.FailureReason = policyUpdateFailureReasonForSchedulerChange(schedulerChange)
+	if err := g.applyPublishedCoordinatorSchedulerPolicyChange(&result, schedulerChange, preparedScheduler); err != nil {
 		return result, err
 	}
 
@@ -281,18 +317,27 @@ func (g *PoolGroup) publishPolicyAndPlanSchedulerReconfiguration(
 	}
 
 	var preparedScheduler controllerSchedulerPreparedStart
+	preparedSchedulerOwned := false
 	if schedulerChange.needsPreparedStart() {
 		var err error
 		preparedScheduler, err = g.prepareCoordinatorSchedulerStart(normalized.Coordinator)
 		if err != nil {
-			result.FailureReason = policyUpdateFailureReasonForSchedulerChange(schedulerChange)
+			result.markSchedulerPolicyChangeFailed(schedulerChange, policyUpdateFailureReasonForSchedulerChange(schedulerChange))
 			return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
 		}
+		preparedSchedulerOwned = true
+		defer func() {
+			if preparedSchedulerOwned {
+				preparedScheduler.stop()
+			}
+		}()
 	}
 
 	// Runtime publication is the owner-visible commit point. The later apply
 	// step consumes only prevalidated plans and should not fail for normal
-	// validation, feasibility, lifecycle, or Pool-close reasons.
+	// validation, feasibility, lifecycle, or Pool-close reasons. From this point
+	// on, error reports must preserve RuntimePublished instead of hiding the
+	// committed runtime snapshot.
 	g.generation.Store(generation)
 	g.publishRuntimeSnapshot(newGroupRuntimeSnapshotWithPressure(generation, normalized, runtime.Pressure))
 
@@ -315,6 +360,7 @@ func (g *PoolGroup) publishPolicyAndPlanSchedulerReconfiguration(
 	}
 
 	result.Published = true
+	preparedSchedulerOwned = false
 	return result, schedulerChange, preparedScheduler, nil
 }
 
@@ -339,7 +385,7 @@ func newPoolGroupPolicyPublicationResult(
 
 	diff := classifyGroupPolicyUpdate(previousPolicy, candidate)
 
-	return PoolGroupPolicyPublicationResult{
+	result := PoolGroupPolicyPublicationResult{
 		PreviousGeneration: previousGeneration,
 		Contracted:         diff.RetentionContracted,
 
@@ -347,6 +393,10 @@ func newPoolGroupPolicyPublicationResult(
 		PreviousPolicy: previousPolicy,
 		Policy:         candidate.Normalize(),
 	}
+	result.setSchedulerPolicyChangeDiagnostics(
+		classifyGroupSchedulerPolicyChange(previousPolicy.Coordinator, result.Policy.Coordinator),
+	)
+	return result
 }
 
 // validateGroupPolicyPublicationCandidate validates the candidate before any

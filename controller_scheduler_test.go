@@ -93,6 +93,116 @@ func TestControllerSchedulerRuntimeStartWhileRunning(t *testing.T) {
 	}
 }
 
+func TestControllerSchedulerPreparedStartStopIsNoOpForZeroValue(t *testing.T) {
+	var prepared controllerSchedulerPreparedStart
+
+	prepared.stop()
+
+	if !prepared.isZero() {
+		t.Fatalf("zero prepared start = %+v, want zero", prepared)
+	}
+}
+
+func TestControllerSchedulerPreparedStartStopStopsTicker(t *testing.T) {
+	ticker := newManualControllerSchedulerTicker()
+	prepared := controllerSchedulerPreparedStart{ticker: ticker}
+
+	prepared.stop()
+
+	assertManualControllerSchedulerTickerStopped(t, ticker)
+}
+
+func TestControllerSchedulerRuntimeStartPreparedTakesTickerOwnership(t *testing.T) {
+	var runtime controllerSchedulerRuntime
+	ticker := newManualControllerSchedulerTicker()
+	prepared, err := prepareControllerSchedulerStart(controllerSchedulerTestInput(ticker, func() error {
+		return nil
+	}))
+	requireControllerSchedulerNoError(t, err)
+
+	requireControllerSchedulerNoError(t, runtime.startPrepared(prepared))
+	assertManualControllerSchedulerTickerActive(t, ticker)
+
+	runtime.Stop()
+
+	assertManualControllerSchedulerTickerStopped(t, ticker)
+}
+
+func TestControllerSchedulerRuntimeStartPreparedStopsTickerWhenAlreadyRunning(t *testing.T) {
+	var runtime controllerSchedulerRuntime
+	firstTicker := newManualControllerSchedulerTicker()
+	secondTicker := newManualControllerSchedulerTicker()
+	first, err := prepareControllerSchedulerStart(controllerSchedulerTestInput(firstTicker, func() error {
+		return nil
+	}))
+	requireControllerSchedulerNoError(t, err)
+	second, err := prepareControllerSchedulerStart(controllerSchedulerTestInput(secondTicker, func() error {
+		return nil
+	}))
+	requireControllerSchedulerNoError(t, err)
+
+	requireControllerSchedulerNoError(t, runtime.startPrepared(first))
+	err = runtime.startPrepared(second)
+
+	requireControllerSchedulerErrorIs(t, err, ErrInvalidOptions)
+	assertManualControllerSchedulerTickerStopped(t, secondTicker)
+	assertManualControllerSchedulerTickerActive(t, firstTicker)
+
+	runtime.Stop()
+}
+
+func TestControllerSchedulerRuntimeReplacePreparedTakesTickerOwnership(t *testing.T) {
+	var runtime controllerSchedulerRuntime
+	firstTicker := newManualControllerSchedulerTicker()
+	secondTicker := newManualControllerSchedulerTicker()
+	first, err := prepareControllerSchedulerStart(controllerSchedulerTestInput(firstTicker, func() error {
+		return nil
+	}))
+	requireControllerSchedulerNoError(t, err)
+	second, err := prepareControllerSchedulerStart(controllerSchedulerTestInput(secondTicker, func() error {
+		return nil
+	}))
+	requireControllerSchedulerNoError(t, err)
+
+	requireControllerSchedulerNoError(t, runtime.startPrepared(first))
+	requireControllerSchedulerNoError(t, runtime.replacePrepared(second))
+
+	assertManualControllerSchedulerTickerStopped(t, firstTicker)
+	assertManualControllerSchedulerTickerActive(t, secondTicker)
+
+	runtime.Stop()
+	assertManualControllerSchedulerTickerStopped(t, secondTicker)
+}
+
+func TestControllerSchedulerRuntimeReplacePrepareFailureKeepsOldSchedulerRunning(t *testing.T) {
+	var runtime controllerSchedulerRuntime
+	ticker := newManualControllerSchedulerTicker()
+	ticked := make(chan struct{}, 1)
+
+	requireControllerSchedulerNoError(t, runtime.Start(controllerSchedulerTestInput(ticker, func() error {
+		ticked <- struct{}{}
+		return nil
+	})))
+
+	err := runtime.Replace(controllerSchedulerStartInput{
+		Interval: time.Second,
+		Tick:     func() error { return nil },
+		TickerFactory: func(time.Duration) controllerSchedulerTicker {
+			return nil
+		},
+	})
+
+	requireControllerSchedulerErrorIs(t, err, ErrInvalidOptions)
+	if !runtime.isRunning() {
+		t.Fatal("scheduler stopped after replace preparation failure; old scheduler should keep running")
+	}
+	assertManualControllerSchedulerTickerActive(t, ticker)
+	ticker.tick()
+	requireControllerSchedulerSignal(t, ticked, "old scheduler tick after replace prepare failure")
+
+	runtime.Stop()
+}
+
 func TestSchedulerPolicyChangeNoChangeDisabled(t *testing.T) {
 	change := classifyControllerSchedulerPolicyChange(false, 0, false, 0)
 	if change.Kind != schedulerPolicyChangeNone {
@@ -445,5 +555,14 @@ func assertManualControllerSchedulerTickerStopped(t *testing.T, ticker *manualCo
 	case <-ticker.stopped:
 	default:
 		t.Fatal("manual ticker was not stopped")
+	}
+}
+
+func assertManualControllerSchedulerTickerActive(t *testing.T, ticker *manualControllerSchedulerTicker) {
+	t.Helper()
+	select {
+	case <-ticker.stopped:
+		t.Fatal("manual ticker was stopped")
+	default:
 	}
 }

@@ -16,6 +16,8 @@
 
 package bufferpool
 
+import "time"
+
 // partition_policy_update.go owns live PoolPartition policy publication. The
 // flow is validate the candidate, admit the partition foreground gate, serialize
 // with controller work, plan budget publication, publish the partition runtime
@@ -73,6 +75,37 @@ type PoolPartitionPolicyPublicationResult struct {
 	// on rejection.
 	FailureReason string
 
+	// SchedulerChange reports the owner-local scheduler reconfiguration planned
+	// by this publication attempt. Stable values are "none", "enable",
+	// "disable", and "retime".
+	SchedulerChange string
+
+	// SchedulerPreviousEnabled reports whether the previous runtime policy had
+	// the owner-local controller scheduler enabled.
+	SchedulerPreviousEnabled bool
+
+	// SchedulerNextEnabled reports whether the candidate runtime policy enables
+	// the owner-local controller scheduler.
+	SchedulerNextEnabled bool
+
+	// SchedulerPreviousInterval is the previous scheduler cadence after policy
+	// normalization.
+	SchedulerPreviousInterval time.Duration
+
+	// SchedulerNextInterval is the candidate scheduler cadence after policy
+	// normalization.
+	SchedulerNextInterval time.Duration
+
+	// SchedulerApplied reports whether PublishPolicy mutated the scheduler
+	// runtime. It is false for no-change attempts because no runtime scheduler
+	// mutation was needed.
+	SchedulerApplied bool
+
+	// SchedulerFailureReason is empty unless owner-local scheduler
+	// reconfiguration failed. It uses stable policy_update_* vocabulary and does
+	// not expose raw error text.
+	SchedulerFailureReason string
+
 	// Diff describes which live-updatable policy sections changed.
 	Diff PolicyUpdateDiffDiagnostics
 
@@ -115,7 +148,12 @@ type PoolPartitionPolicyPublicationResult struct {
 // Pool.Get or Pool.Put, does not rebuild owned Pools or the partition registry,
 // does not call PoolGroup, and does not force active leases. Live scheduler
 // enable, disable, and retime changes are planned with the policy update and
-// applied after partition/controller locks are released.
+// applied after partition/controller locks are released. Scheduler start and
+// retime prepare their ticker before runtime publication; the prepared ticker is
+// either transferred to the scheduler runtime on success or stopped on every
+// later error path. If a scheduler apply failure appears after runtime
+// publication, the report keeps RuntimePublished accurate and records stable
+// scheduler diagnostics instead of attempting rollback.
 func (p *PoolPartition) PublishPolicy(policy PartitionPolicy) (PoolPartitionPolicyPublicationResult, error) {
 	p.mustBeInitialized()
 
@@ -136,8 +174,7 @@ func (p *PoolPartition) PublishPolicy(policy PartitionPolicy) (PoolPartitionPoli
 		return result, err
 	}
 
-	if err := p.applyControllerSchedulerPolicyChange(schedulerChange, preparedScheduler); err != nil {
-		result.FailureReason = policyUpdateFailureReasonForSchedulerChange(schedulerChange)
+	if err := p.applyPublishedControllerSchedulerPolicyChange(&result, schedulerChange, preparedScheduler); err != nil {
 		return result, err
 	}
 
@@ -214,17 +251,26 @@ func (p *PoolPartition) publishPolicyAndPlanSchedulerReconfiguration(
 	}
 
 	var preparedScheduler controllerSchedulerPreparedStart
+	preparedSchedulerOwned := false
 	if schedulerChange.needsPreparedStart() {
 		var err error
 		preparedScheduler, err = p.prepareControllerSchedulerStart(normalized.Controller)
 		if err != nil {
-			result.FailureReason = policyUpdateFailureReasonForSchedulerChange(schedulerChange)
+			result.markSchedulerPolicyChangeFailed(schedulerChange, policyUpdateFailureReasonForSchedulerChange(schedulerChange))
 			return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
 		}
+		preparedSchedulerOwned = true
+		defer func() {
+			if preparedSchedulerOwned {
+				preparedScheduler.stop()
+			}
+		}()
 	}
 
 	// Publish the partition runtime policy with the existing pressure signal,
-	// then apply any prevalidated child Pool budget plan.
+	// then apply any prevalidated child Pool budget plan. From this point on,
+	// error reports must preserve RuntimePublished instead of hiding the
+	// committed runtime snapshot.
 	p.publishRuntimeSnapshot(newPartitionRuntimeSnapshotWithPressure(generation, normalized, runtime.Pressure))
 
 	result.Generation = generation
@@ -249,6 +295,7 @@ func (p *PoolPartition) publishPolicyAndPlanSchedulerReconfiguration(
 		}
 	}
 
+	preparedSchedulerOwned = false
 	return result, schedulerChange, preparedScheduler, nil
 }
 
@@ -273,7 +320,7 @@ func newPoolPartitionPolicyPublicationResult(
 
 	diff := classifyPartitionPolicyUpdate(previousPolicy, candidate)
 
-	return PoolPartitionPolicyPublicationResult{
+	result := PoolPartitionPolicyPublicationResult{
 		PreviousGeneration: previousGeneration,
 		Contracted:         diff.RetentionContracted,
 
@@ -281,6 +328,10 @@ func newPoolPartitionPolicyPublicationResult(
 		PreviousPolicy: previousPolicy,
 		Policy:         candidate.Normalize(),
 	}
+	result.setSchedulerPolicyChangeDiagnostics(
+		classifyPartitionSchedulerPolicyChange(previousPolicy.Controller, result.Policy.Controller),
+	)
+	return result
 }
 
 // validatePartitionPolicyPublicationCandidate validates the candidate partition

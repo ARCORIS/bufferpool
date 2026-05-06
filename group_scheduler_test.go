@@ -444,12 +444,14 @@ func TestPoolGroupSchedulerDoesNotTouchPoolGetPutHotPath(t *testing.T) {
 		facts := parsePolicyPublicationASTFacts(t, file)
 		for _, forbidden := range []string{
 			"controllerSchedulerRuntime",
+			"controllerSchedulerPreparedStart",
 			"controllerSchedulerTicker",
 			"controllerSchedulerStartInput",
 			"schedulerReconfig",
 			"coordinatorScheduler",
 			"startCoordinatorScheduler",
 			"stopCoordinatorScheduler",
+			"applyCoordinatorSchedulerPolicyChange",
 			"scheduler",
 			"Ticker",
 			"TickInterval",
@@ -526,19 +528,23 @@ func TestPoolGroupSchedulerCallsOnlyTickIntoAST(t *testing.T) {
 }
 
 func TestGroupSchedulerPolicyUpdateDoesNotTouchPoolHotPath(t *testing.T) {
-	facts := parsePolicyPublicationASTFacts(t, "group_policy_update.go")
-	for _, forbidden := range []string{"Get", "Put", "Trim", "TrimClass", "TrimShard", "classState", "bucket", "shard"} {
-		if facts.hasCall(forbidden) || facts.hasSelector(forbidden) {
-			t.Fatalf("group_policy_update.go AST references %q; group scheduler reconfiguration must stay above Pool internals", forbidden)
+	for _, file := range []string{"group_policy_update.go", "group_policy_scheduler_update.go"} {
+		facts := parsePolicyPublicationASTFacts(t, file)
+		for _, forbidden := range []string{"Get", "Put", "Trim", "TrimClass", "TrimShard", "classState", "bucket", "shard"} {
+			if facts.hasCall(forbidden) || facts.hasSelector(forbidden) {
+				t.Fatalf("%s AST references %q; group scheduler reconfiguration must stay above Pool internals", file, forbidden)
+			}
 		}
 	}
 }
 
 func TestGroupSchedulerPolicyUpdateDoesNotManagePartitionSchedulers(t *testing.T) {
-	facts := parsePolicyPublicationASTFacts(t, "group_policy_update.go")
-	for _, forbidden := range []string{"startControllerScheduler", "stopControllerScheduler", "controllerScheduler"} {
-		if facts.hasIdentifier(forbidden) || facts.hasCall(forbidden) || facts.hasSelector(forbidden) {
-			t.Fatalf("group_policy_update.go AST references %q; group policy update must not manage partition schedulers", forbidden)
+	for _, file := range []string{"group_policy_update.go", "group_policy_scheduler_update.go"} {
+		facts := parsePolicyPublicationASTFacts(t, file)
+		for _, forbidden := range []string{"startControllerScheduler", "stopControllerScheduler", "controllerScheduler"} {
+			if facts.hasIdentifier(forbidden) || facts.hasCall(forbidden) || facts.hasSelector(forbidden) {
+				t.Fatalf("%s AST references %q; group policy update must not manage partition schedulers", file, forbidden)
+			}
 		}
 	}
 }
@@ -574,6 +580,74 @@ func TestPoolGroupPublishPolicyEnablesScheduler(t *testing.T) {
 	if got := factory.interval(t, 0); got != time.Second {
 		t.Fatalf("enabled scheduler interval = %s, want %s", got, time.Second)
 	}
+}
+
+func TestPoolGroupPublishPolicyReportsSchedulerEnableDiagnostics(t *testing.T) {
+	group, _ := newGroupWithRecordingSchedulerTickerFactory(t, testGroupConfig("alpha"))
+	policy := group.Policy()
+	policy.Coordinator.Enabled = true
+	policy.Coordinator.TickInterval = time.Second
+
+	result, err := group.PublishPolicy(policy)
+	requireGroupSchedulerNoError(t, err)
+
+	assertGroupSchedulerPolicyDiagnostics(t, result, schedulerPolicyChange{
+		Kind:             schedulerPolicyChangeEnable,
+		PreviousEnabled:  false,
+		PreviousInterval: 0,
+		NextEnabled:      true,
+		NextInterval:     time.Second,
+	}, true, "")
+}
+
+func TestPoolGroupPublishPolicyReportsSchedulerDisableDiagnostics(t *testing.T) {
+	group, _ := newScheduledGroupWithManualTicker(t, time.Second, "alpha")
+	policy := group.Policy()
+	policy.Coordinator = PoolGroupCoordinatorPolicy{}
+
+	result, err := group.PublishPolicy(policy)
+	requireGroupSchedulerNoError(t, err)
+
+	assertGroupSchedulerPolicyDiagnostics(t, result, schedulerPolicyChange{
+		Kind:             schedulerPolicyChangeDisable,
+		PreviousEnabled:  true,
+		PreviousInterval: time.Second,
+		NextEnabled:      false,
+		NextInterval:     0,
+	}, true, "")
+}
+
+func TestPoolGroupPublishPolicyReportsSchedulerRetimeDiagnostics(t *testing.T) {
+	config := schedulerGroupConfig(time.Second, "alpha")
+	group, _ := newGroupWithRecordingSchedulerTickerFactory(t, config)
+	policy := group.Policy()
+	policy.Coordinator.TickInterval = 2 * time.Second
+
+	result, err := group.PublishPolicy(policy)
+	requireGroupSchedulerNoError(t, err)
+
+	assertGroupSchedulerPolicyDiagnostics(t, result, schedulerPolicyChange{
+		Kind:             schedulerPolicyChangeRetime,
+		PreviousEnabled:  true,
+		PreviousInterval: time.Second,
+		NextEnabled:      true,
+		NextInterval:     2 * time.Second,
+	}, true, "")
+}
+
+func TestPoolGroupPublishPolicyReportsSchedulerNoChangeDiagnostics(t *testing.T) {
+	group, _ := newGroupWithRecordingSchedulerTickerFactory(t, testGroupConfig("alpha"))
+
+	result, err := group.PublishPolicy(group.Policy())
+	requireGroupSchedulerNoError(t, err)
+
+	assertGroupSchedulerPolicyDiagnostics(t, result, schedulerPolicyChange{
+		Kind:             schedulerPolicyChangeNone,
+		PreviousEnabled:  false,
+		PreviousInterval: 0,
+		NextEnabled:      false,
+		NextInterval:     0,
+	}, false, "")
 }
 
 func TestPoolGroupPublishPolicyEnableSchedulerRunsTick(t *testing.T) {
@@ -672,9 +746,98 @@ func TestPoolGroupPublishPolicySchedulerStartFailureReportsStableReason(t *testi
 
 	result, err := group.PublishPolicy(policy)
 	requireGroupErrorIs(t, err, ErrInvalidOptions)
-	if result.FailureReason != policyUpdateFailureSchedulerStartFailed || result.RuntimePublished {
+	if result.FailureReason != policyUpdateFailureSchedulerStartFailed ||
+		result.SchedulerFailureReason != policyUpdateFailureSchedulerStartFailed ||
+		result.SchedulerApplied ||
+		result.RuntimePublished {
 		t.Fatalf("PublishPolicy(start failure) = %+v, want stable scheduler start failure before runtime publication", result)
 	}
+}
+
+func TestPoolGroupPolicySchedulerApplyFailureReportDiagnostics(t *testing.T) {
+	group, _ := newGroupWithRecordingSchedulerTickerFactory(t, testGroupConfig("alpha"))
+	policy := group.Policy()
+	policy.Coordinator.Enabled = true
+	policy.Coordinator.TickInterval = time.Second
+	change := classifyGroupSchedulerPolicyChange(group.Policy().Coordinator, policy.Coordinator)
+	result := newPoolGroupPolicyPublicationResult(group.currentRuntimeSnapshot(), policy)
+	result.Published = true
+	result.RuntimePublished = true
+
+	err := group.applyPublishedCoordinatorSchedulerPolicyChange(
+		&result,
+		change,
+		controllerSchedulerPreparedStart{},
+	)
+
+	requireGroupErrorIs(t, err, ErrInvalidOptions)
+	if !result.RuntimePublished ||
+		result.FailureReason != policyUpdateFailureSchedulerStartFailed ||
+		result.SchedulerFailureReason != policyUpdateFailureSchedulerStartFailed ||
+		result.SchedulerApplied {
+		t.Fatalf("scheduler apply failure result = %+v, want runtime publication preserved with stable scheduler diagnostics", result)
+	}
+}
+
+func TestPoolGroupPublishPolicyEnableSchedulerFinalState(t *testing.T) {
+	group, factory := newGroupWithRecordingSchedulerTickerFactory(t, testGroupConfig("alpha"))
+	policy := group.Policy()
+	policy.Coordinator.Enabled = true
+	policy.Coordinator.TickInterval = time.Second
+
+	result, err := group.PublishPolicy(policy)
+	requireGroupSchedulerNoError(t, err)
+
+	if !result.Published || !group.Policy().Coordinator.Enabled || !group.coordinatorScheduler.isRunning() {
+		t.Fatalf("PublishPolicy(enable) result=%+v policy=%+v running=%v; want enabled final state",
+			result, group.Policy().Coordinator, group.coordinatorScheduler.isRunning())
+	}
+	factory.ticker(t, 0).tick()
+	_ = waitForGroupSchedulerStatus(t, group, func(status ControllerCycleStatusSnapshot) bool {
+		return status.Status == ControllerCycleStatusSkipped
+	})
+
+	var report PoolGroupCoordinatorReport
+	requireGroupNoError(t, group.TickInto(&report))
+}
+
+func TestPoolGroupPublishPolicyDisableSchedulerFinalState(t *testing.T) {
+	group, ticker := newScheduledGroupWithManualTicker(t, time.Second, "alpha")
+	policy := group.Policy()
+	policy.Coordinator = PoolGroupCoordinatorPolicy{}
+
+	result, err := group.PublishPolicy(policy)
+	requireGroupSchedulerNoError(t, err)
+
+	if !result.Published || group.Policy().Coordinator.Enabled || group.coordinatorScheduler.isRunning() {
+		t.Fatalf("PublishPolicy(disable) result=%+v policy=%+v running=%v; want disabled final state",
+			result, group.Policy().Coordinator, group.coordinatorScheduler.isRunning())
+	}
+	assertManualControllerSchedulerTickerStopped(t, ticker)
+
+	var report PoolGroupCoordinatorReport
+	requireGroupNoError(t, group.TickInto(&report))
+}
+
+func TestPoolGroupPublishPolicyRetimeSchedulerFinalState(t *testing.T) {
+	config := schedulerGroupConfig(time.Second, "alpha")
+	group, factory := newGroupWithRecordingSchedulerTickerFactory(t, config)
+	oldTicker := factory.ticker(t, 0)
+	policy := group.Policy()
+	policy.Coordinator.TickInterval = 2 * time.Second
+
+	result, err := group.PublishPolicy(policy)
+	requireGroupSchedulerNoError(t, err)
+
+	if !result.Published || group.Policy().Coordinator.TickInterval != 2*time.Second || !group.coordinatorScheduler.isRunning() {
+		t.Fatalf("PublishPolicy(retime) result=%+v policy=%+v running=%v; want retimed final state",
+			result, group.Policy().Coordinator, group.coordinatorScheduler.isRunning())
+	}
+	assertManualControllerSchedulerTickerStopped(t, oldTicker)
+	factory.ticker(t, 1).tick()
+	_ = waitForGroupSchedulerStatus(t, group, func(status ControllerCycleStatusSnapshot) bool {
+		return status.Status == ControllerCycleStatusSkipped
+	})
 }
 
 func TestPoolGroupPublishPolicyEnableManualTickOverlap(t *testing.T) {
@@ -810,6 +973,31 @@ func TestPoolGroupPublishPolicySchedulerDoesNotStopPartitionSchedulers(t *testin
 		if !entry.partition.controllerScheduler.isRunning() {
 			t.Fatalf("partition %q scheduler stopped; group PublishPolicy must not stop child schedulers", entry.name)
 		}
+	}
+}
+
+func TestPoolGroupPublishPolicySchedulerDoesNotRetimePartitionSchedulers(t *testing.T) {
+	config := testGroupConfig("alpha")
+	config.Partitions[0].Config.Policy.Controller.Enabled = true
+	config.Partitions[0].Config.Policy.Controller.TickInterval = time.Second
+	group, factory := newGroupWithRecordingSchedulerTickerFactory(t, config)
+	policy := group.Policy()
+	policy.Coordinator.Enabled = true
+	policy.Coordinator.TickInterval = time.Second
+	_, err := group.PublishPolicy(policy)
+	requireGroupSchedulerNoError(t, err)
+
+	policy.Coordinator.TickInterval = 2 * time.Second
+	_, err = group.PublishPolicy(policy)
+	requireGroupSchedulerNoError(t, err)
+
+	for _, entry := range group.registry.entries {
+		if !entry.partition.controllerScheduler.isRunning() {
+			t.Fatalf("partition %q scheduler stopped; group PublishPolicy retime must not retime child schedulers", entry.name)
+		}
+	}
+	if factory.count() != 2 {
+		t.Fatalf("group scheduler ticker count = %d, want 2 for group enable and retime only", factory.count())
 	}
 }
 
@@ -1168,4 +1356,39 @@ func assertPoolGroupDoesNotHaveReportFields(t *testing.T) {
 		"PoolGroup",
 		map[string]struct{}{"scoreEvaluator": {}},
 	)
+}
+
+func assertGroupSchedulerPolicyDiagnostics(
+	t *testing.T,
+	result PoolGroupPolicyPublicationResult,
+	change schedulerPolicyChange,
+	applied bool,
+	failureReason string,
+) {
+	t.Helper()
+
+	if result.SchedulerChange != change.label() ||
+		result.SchedulerPreviousEnabled != change.PreviousEnabled ||
+		result.SchedulerPreviousInterval != change.PreviousInterval ||
+		result.SchedulerNextEnabled != change.NextEnabled ||
+		result.SchedulerNextInterval != change.NextInterval ||
+		result.SchedulerApplied != applied ||
+		result.SchedulerFailureReason != failureReason {
+		t.Fatalf("group scheduler diagnostics = change:%q prev(%v,%s) next(%v,%s) applied:%v reason:%q; want change:%q prev(%v,%s) next(%v,%s) applied:%v reason:%q",
+			result.SchedulerChange,
+			result.SchedulerPreviousEnabled,
+			result.SchedulerPreviousInterval,
+			result.SchedulerNextEnabled,
+			result.SchedulerNextInterval,
+			result.SchedulerApplied,
+			result.SchedulerFailureReason,
+			change.label(),
+			change.PreviousEnabled,
+			change.PreviousInterval,
+			change.NextEnabled,
+			change.NextInterval,
+			applied,
+			failureReason,
+		)
+	}
 }

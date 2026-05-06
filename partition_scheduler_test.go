@@ -445,11 +445,13 @@ func TestPoolPartitionSchedulerDoesNotTouchPoolGetPutHotPath(t *testing.T) {
 		facts := parsePolicyPublicationASTFacts(t, file)
 		for _, forbidden := range []string{
 			"controllerSchedulerRuntime",
+			"controllerSchedulerPreparedStart",
 			"controllerSchedulerTicker",
 			"controllerSchedulerStartInput",
 			"schedulerReconfig",
 			"startControllerScheduler",
 			"stopControllerScheduler",
+			"applyControllerSchedulerPolicyChange",
 			"scheduler",
 			"Ticker",
 			"TickInterval",
@@ -486,10 +488,12 @@ func TestPoolPartitionSchedulerCallsOnlyTickIntoAST(t *testing.T) {
 }
 
 func TestPartitionSchedulerPolicyUpdateDoesNotTouchPoolHotPath(t *testing.T) {
-	facts := parsePolicyPublicationASTFacts(t, "partition_policy_update.go")
-	for _, forbidden := range []string{"Get", "Put"} {
-		if facts.hasCall(forbidden) || facts.hasSelector(forbidden) {
-			t.Fatalf("partition_policy_update.go AST references %q; live scheduler reconfiguration must not touch Pool hot path", forbidden)
+	for _, file := range []string{"partition_policy_update.go", "partition_policy_scheduler_update.go"} {
+		facts := parsePolicyPublicationASTFacts(t, file)
+		for _, forbidden := range []string{"Get", "Put"} {
+			if facts.hasCall(forbidden) || facts.hasSelector(forbidden) {
+				t.Fatalf("%s AST references %q; live scheduler reconfiguration must not touch Pool hot path", file, forbidden)
+			}
 		}
 	}
 }
@@ -512,6 +516,74 @@ func TestPoolPartitionPublishPolicyEnablesScheduler(t *testing.T) {
 	if got := factory.interval(t, 0); got != time.Second {
 		t.Fatalf("enabled scheduler interval = %s, want %s", got, time.Second)
 	}
+}
+
+func TestPoolPartitionPublishPolicyReportsSchedulerEnableDiagnostics(t *testing.T) {
+	partition, _ := newPartitionWithRecordingSchedulerTickerFactory(t, testPartitionConfig("primary"))
+	policy := partition.Policy()
+	policy.Controller.Enabled = true
+	policy.Controller.TickInterval = time.Second
+
+	result, err := partition.PublishPolicy(policy)
+	requirePartitionSchedulerNoError(t, err)
+
+	assertPartitionSchedulerPolicyDiagnostics(t, result, schedulerPolicyChange{
+		Kind:             schedulerPolicyChangeEnable,
+		PreviousEnabled:  false,
+		PreviousInterval: 0,
+		NextEnabled:      true,
+		NextInterval:     time.Second,
+	}, true, "")
+}
+
+func TestPoolPartitionPublishPolicyReportsSchedulerDisableDiagnostics(t *testing.T) {
+	partition, _ := newScheduledPartitionWithManualTicker(t, time.Second, "primary")
+	policy := partition.Policy()
+	policy.Controller = PartitionControllerPolicy{}
+
+	result, err := partition.PublishPolicy(policy)
+	requirePartitionSchedulerNoError(t, err)
+
+	assertPartitionSchedulerPolicyDiagnostics(t, result, schedulerPolicyChange{
+		Kind:             schedulerPolicyChangeDisable,
+		PreviousEnabled:  true,
+		PreviousInterval: time.Second,
+		NextEnabled:      false,
+		NextInterval:     0,
+	}, true, "")
+}
+
+func TestPoolPartitionPublishPolicyReportsSchedulerRetimeDiagnostics(t *testing.T) {
+	config := schedulerPartitionConfig(time.Second, "primary")
+	partition, _ := newPartitionWithRecordingSchedulerTickerFactory(t, config)
+	policy := partition.Policy()
+	policy.Controller.TickInterval = 2 * time.Second
+
+	result, err := partition.PublishPolicy(policy)
+	requirePartitionSchedulerNoError(t, err)
+
+	assertPartitionSchedulerPolicyDiagnostics(t, result, schedulerPolicyChange{
+		Kind:             schedulerPolicyChangeRetime,
+		PreviousEnabled:  true,
+		PreviousInterval: time.Second,
+		NextEnabled:      true,
+		NextInterval:     2 * time.Second,
+	}, true, "")
+}
+
+func TestPoolPartitionPublishPolicyReportsSchedulerNoChangeDiagnostics(t *testing.T) {
+	partition, _ := newPartitionWithRecordingSchedulerTickerFactory(t, testPartitionConfig("primary"))
+
+	result, err := partition.PublishPolicy(partition.Policy())
+	requirePartitionSchedulerNoError(t, err)
+
+	assertPartitionSchedulerPolicyDiagnostics(t, result, schedulerPolicyChange{
+		Kind:             schedulerPolicyChangeNone,
+		PreviousEnabled:  false,
+		PreviousInterval: 0,
+		NextEnabled:      false,
+		NextInterval:     0,
+	}, false, "")
 }
 
 func TestPoolPartitionPublishPolicyEnableSchedulerRunsTick(t *testing.T) {
@@ -610,9 +682,98 @@ func TestPoolPartitionPublishPolicySchedulerStartFailureReportsStableReason(t *t
 
 	result, err := partition.PublishPolicy(policy)
 	requirePartitionErrorIs(t, err, ErrInvalidOptions)
-	if result.FailureReason != policyUpdateFailureSchedulerStartFailed || result.RuntimePublished {
+	if result.FailureReason != policyUpdateFailureSchedulerStartFailed ||
+		result.SchedulerFailureReason != policyUpdateFailureSchedulerStartFailed ||
+		result.SchedulerApplied ||
+		result.RuntimePublished {
 		t.Fatalf("PublishPolicy(start failure) = %+v, want stable scheduler start failure before runtime publication", result)
 	}
+}
+
+func TestPoolPartitionPolicySchedulerApplyFailureReportDiagnostics(t *testing.T) {
+	partition, _ := newPartitionWithRecordingSchedulerTickerFactory(t, testPartitionConfig("primary"))
+	policy := partition.Policy()
+	policy.Controller.Enabled = true
+	policy.Controller.TickInterval = time.Second
+	change := classifyPartitionSchedulerPolicyChange(partition.Policy().Controller, policy.Controller)
+	result := newPoolPartitionPolicyPublicationResult(partition.currentRuntimeSnapshot(), policy)
+	result.Published = true
+	result.RuntimePublished = true
+
+	err := partition.applyPublishedControllerSchedulerPolicyChange(
+		&result,
+		change,
+		controllerSchedulerPreparedStart{},
+	)
+
+	requirePartitionErrorIs(t, err, ErrInvalidOptions)
+	if !result.RuntimePublished ||
+		result.FailureReason != policyUpdateFailureSchedulerStartFailed ||
+		result.SchedulerFailureReason != policyUpdateFailureSchedulerStartFailed ||
+		result.SchedulerApplied {
+		t.Fatalf("scheduler apply failure result = %+v, want runtime publication preserved with stable scheduler diagnostics", result)
+	}
+}
+
+func TestPoolPartitionPublishPolicyEnableSchedulerFinalState(t *testing.T) {
+	partition, factory := newPartitionWithRecordingSchedulerTickerFactory(t, testPartitionConfig("primary"))
+	policy := partition.Policy()
+	policy.Controller.Enabled = true
+	policy.Controller.TickInterval = time.Second
+
+	result, err := partition.PublishPolicy(policy)
+	requirePartitionSchedulerNoError(t, err)
+
+	if !result.Published || !partition.Policy().Controller.Enabled || !partition.controllerScheduler.isRunning() {
+		t.Fatalf("PublishPolicy(enable) result=%+v policy=%+v running=%v; want enabled final state",
+			result, partition.Policy().Controller, partition.controllerScheduler.isRunning())
+	}
+	factory.ticker(t, 0).tick()
+	_ = waitForPartitionSchedulerStatus(t, partition, func(status ControllerCycleStatusSnapshot) bool {
+		return status.Status == ControllerCycleStatusApplied
+	})
+
+	var report PartitionControllerReport
+	requirePartitionNoError(t, partition.TickInto(&report))
+}
+
+func TestPoolPartitionPublishPolicyDisableSchedulerFinalState(t *testing.T) {
+	partition, ticker := newScheduledPartitionWithManualTicker(t, time.Second, "primary")
+	policy := partition.Policy()
+	policy.Controller = PartitionControllerPolicy{}
+
+	result, err := partition.PublishPolicy(policy)
+	requirePartitionSchedulerNoError(t, err)
+
+	if !result.Published || partition.Policy().Controller.Enabled || partition.controllerScheduler.isRunning() {
+		t.Fatalf("PublishPolicy(disable) result=%+v policy=%+v running=%v; want disabled final state",
+			result, partition.Policy().Controller, partition.controllerScheduler.isRunning())
+	}
+	assertManualControllerSchedulerTickerStopped(t, ticker)
+
+	var report PartitionControllerReport
+	requirePartitionNoError(t, partition.TickInto(&report))
+}
+
+func TestPoolPartitionPublishPolicyRetimeSchedulerFinalState(t *testing.T) {
+	config := schedulerPartitionConfig(time.Second, "primary")
+	partition, factory := newPartitionWithRecordingSchedulerTickerFactory(t, config)
+	oldTicker := factory.ticker(t, 0)
+	policy := partition.Policy()
+	policy.Controller.TickInterval = 2 * time.Second
+
+	result, err := partition.PublishPolicy(policy)
+	requirePartitionSchedulerNoError(t, err)
+
+	if !result.Published || partition.Policy().Controller.TickInterval != 2*time.Second || !partition.controllerScheduler.isRunning() {
+		t.Fatalf("PublishPolicy(retime) result=%+v policy=%+v running=%v; want retimed final state",
+			result, partition.Policy().Controller, partition.controllerScheduler.isRunning())
+	}
+	assertManualControllerSchedulerTickerStopped(t, oldTicker)
+	factory.ticker(t, 1).tick()
+	_ = waitForPartitionSchedulerStatus(t, partition, func(status ControllerCycleStatusSnapshot) bool {
+		return status.Status == ControllerCycleStatusApplied
+	})
 }
 
 func TestPoolPartitionPublishPolicyEnableManualTickOverlap(t *testing.T) {
@@ -1066,4 +1227,39 @@ func assertPoolPartitionDoesNotHaveReportFields(t *testing.T) {
 	t.Helper()
 
 	assertTypeHasNoReportRetentionFields(t, reflect.TypeOf(PoolPartition{}), "PoolPartition", nil)
+}
+
+func assertPartitionSchedulerPolicyDiagnostics(
+	t *testing.T,
+	result PoolPartitionPolicyPublicationResult,
+	change schedulerPolicyChange,
+	applied bool,
+	failureReason string,
+) {
+	t.Helper()
+
+	if result.SchedulerChange != change.label() ||
+		result.SchedulerPreviousEnabled != change.PreviousEnabled ||
+		result.SchedulerPreviousInterval != change.PreviousInterval ||
+		result.SchedulerNextEnabled != change.NextEnabled ||
+		result.SchedulerNextInterval != change.NextInterval ||
+		result.SchedulerApplied != applied ||
+		result.SchedulerFailureReason != failureReason {
+		t.Fatalf("partition scheduler diagnostics = change:%q prev(%v,%s) next(%v,%s) applied:%v reason:%q; want change:%q prev(%v,%s) next(%v,%s) applied:%v reason:%q",
+			result.SchedulerChange,
+			result.SchedulerPreviousEnabled,
+			result.SchedulerPreviousInterval,
+			result.SchedulerNextEnabled,
+			result.SchedulerNextInterval,
+			result.SchedulerApplied,
+			result.SchedulerFailureReason,
+			change.label(),
+			change.PreviousEnabled,
+			change.PreviousInterval,
+			change.NextEnabled,
+			change.NextInterval,
+			applied,
+			failureReason,
+		)
+	}
 }

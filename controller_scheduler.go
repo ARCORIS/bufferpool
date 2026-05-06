@@ -78,6 +78,22 @@ type controllerSchedulerPreparedStart struct {
 	ticker controllerSchedulerTicker
 }
 
+// isZero reports whether this value owns no prepared ticker.
+func (p controllerSchedulerPreparedStart) isZero() bool {
+	return p.ticker == nil
+}
+
+// stop releases a prepared ticker that was not transferred to a runtime.
+//
+// A prepared start owns its ticker immediately after preparation. Callers must
+// either transfer that ownership to startPrepared/replacePrepared or stop it on
+// every later error path.
+func (p controllerSchedulerPreparedStart) stop() {
+	if p.ticker != nil {
+		p.ticker.Stop()
+	}
+}
+
 // controllerSchedulerRuntime is an owner-local internal scheduler primitive.
 //
 // It only owns start/stop mechanics and ticker dispatch. It does not interpret
@@ -167,8 +183,11 @@ func (r *controllerSchedulerRuntime) startPrepared(prepared controllerSchedulerP
 	defer r.mu.Unlock()
 
 	if r.running {
-		prepared.ticker.Stop()
+		prepared.stop()
 		return newError(ErrInvalidOptions, errControllerSchedulerAlreadyRunning)
+	}
+	if prepared.isZero() {
+		return newError(ErrInvalidOptions, errControllerSchedulerNilTicker)
 	}
 
 	stop := make(chan struct{})
@@ -184,6 +203,10 @@ func (r *controllerSchedulerRuntime) startPrepared(prepared controllerSchedulerP
 }
 
 func (r *controllerSchedulerRuntime) replacePrepared(prepared controllerSchedulerPreparedStart) error {
+	if prepared.isZero() {
+		return newError(ErrInvalidOptions, errControllerSchedulerNilTicker)
+	}
+
 	r.Stop()
 	return r.startPrepared(prepared)
 }

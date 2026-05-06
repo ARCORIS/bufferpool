@@ -32,6 +32,13 @@ const (
 	schedulerPolicyChangeRetime
 )
 
+const (
+	schedulerPolicyChangeLabelNone    = "none"
+	schedulerPolicyChangeLabelEnable  = "enable"
+	schedulerPolicyChangeLabelDisable = "disable"
+	schedulerPolicyChangeLabelRetime  = "retime"
+)
+
 type schedulerPolicyChange struct {
 	Kind schedulerPolicyChangeKind
 
@@ -39,6 +46,19 @@ type schedulerPolicyChange struct {
 	PreviousInterval time.Duration
 	NextEnabled      bool
 	NextInterval     time.Duration
+}
+
+func (c schedulerPolicyChange) label() string {
+	switch c.Kind {
+	case schedulerPolicyChangeEnable:
+		return schedulerPolicyChangeLabelEnable
+	case schedulerPolicyChangeDisable:
+		return schedulerPolicyChangeLabelDisable
+	case schedulerPolicyChangeRetime:
+		return schedulerPolicyChangeLabelRetime
+	default:
+		return schedulerPolicyChangeLabelNone
+	}
 }
 
 func classifyControllerSchedulerPolicyChange(
