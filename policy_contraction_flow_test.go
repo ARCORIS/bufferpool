@@ -598,32 +598,32 @@ func TestPolicyUpdateDoesNotEnterPoolHotPath(t *testing.T) {
 }
 
 func TestGroupPolicyUpdateDoesNotScanPoolShards(t *testing.T) {
-	source := readPolicyFlowSource(t, "group_policy_update.go")
+	source := readPolicyFlowSources(t, groupPolicyFlowFiles()...)
 	for _, forbidden := range []string{".shards", "mustClassStateFor", "PoolShard", "ClassState"} {
 		if strings.Contains(source, forbidden) {
-			t.Fatalf("group_policy_update.go contains %q; group policy update must not scan Pool shard/class internals", forbidden)
+			t.Fatalf("group policy publication files contain %q; group policy update must not scan Pool shard/class internals", forbidden)
 		}
 	}
 }
 
 func TestGroupPolicyUpdateDoesNotExecutePoolTrimDirectly(t *testing.T) {
-	source := readPolicyFlowSource(t, "group_policy_update.go")
+	source := readPolicyFlowSources(t, groupPolicyFlowFiles()...)
 	for _, forbidden := range []string{".Trim(", ".TrimClass(", ".TrimShard("} {
 		if strings.Contains(source, forbidden) {
-			t.Fatalf("group_policy_update.go contains %q; group policy update must not execute Pool trim directly", forbidden)
+			t.Fatalf("group policy publication files contain %q; group policy update must not execute Pool trim directly", forbidden)
 		}
 	}
 }
 
 func TestPartitionPolicyUpdateOwnsManagedPoolControlCalls(t *testing.T) {
-	source := policyFlowSourceWithoutLineComments(readPolicyFlowSource(t, "partition_policy_update.go"))
+	source := policyFlowSourceWithoutLineComments(readPolicyFlowSources(t, partitionPolicyFlowFiles()...))
 	for _, required := range []string{"planPartitionPolicyBudgetBatchLocked", "applyPlannedPoolBudgetBatchLocked", "executeTrimPlan"} {
 		if !strings.Contains(source, required) {
-			t.Fatalf("partition_policy_update.go missing %q; partition policy update must own managed Pool control calls", required)
+			t.Fatalf("partition policy publication files missing %q; partition policy update must own managed Pool control calls", required)
 		}
 	}
 	if strings.Contains(source, "PoolGroup") {
-		t.Fatalf("partition_policy_update.go references PoolGroup; partition policy update must stay partition-local")
+		t.Fatalf("partition policy publication files reference PoolGroup; partition policy update must stay partition-local")
 	}
 }
 
@@ -662,6 +662,35 @@ func readPolicyFlowSource(t *testing.T, file string) string {
 		t.Fatalf("ReadFile(%s) error = %v", file, err)
 	}
 	return string(source)
+}
+
+func readPolicyFlowSources(t *testing.T, files ...string) string {
+	t.Helper()
+
+	var builder strings.Builder
+	for _, file := range files {
+		builder.WriteString(readPolicyFlowSource(t, file))
+		builder.WriteByte('\n')
+	}
+	return builder.String()
+}
+
+func partitionPolicyFlowFiles() []string {
+	return []string{
+		"partition_policy_update.go",
+		"partition_policy_publication_plan.go",
+		"partition_policy_publication_commit.go",
+		"partition_policy_scheduler_update.go",
+	}
+}
+
+func groupPolicyFlowFiles() []string {
+	return []string{
+		"group_policy_update.go",
+		"group_policy_publication_plan.go",
+		"group_policy_publication_commit.go",
+		"group_policy_scheduler_update.go",
+	}
 }
 
 func policyFlowSourceWithoutLineComments(source string) string {

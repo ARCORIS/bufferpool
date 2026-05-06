@@ -194,135 +194,20 @@ func (g *PoolGroup) publishPolicyAndPlanSchedulerReconfiguration(
 		return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, newError(ErrClosed, errGroupClosed)
 	}
 
-	runtime := g.currentRuntimeSnapshot()
-	result = newPoolGroupPolicyPublicationResult(runtime, normalized)
-	if err := validateGroupPolicyPublicationCandidate(normalized, &result); err != nil {
+	plan, err := g.planGroupPolicyPublicationLocked(normalized, &result)
+	if err != nil {
+		g.releaseGroupPolicyPublicationPlan(&plan)
 		return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
 	}
-
-	schedulerChange := classifyGroupSchedulerPolicyChange(runtime.Policy.Coordinator, normalized.Coordinator)
-
-	// Build group-to-partition targets without mutating the group or children.
-	// Infeasible hard-budget targets are reported here and never published.
-	generation := g.generation.Load().Next()
-	budgetBatch, budgetErr := g.planGroupPolicyBudgetPublicationBatchLocked(generation, normalized)
-	result.BudgetPublication = budgetBatch.report
-	if budgetErr != nil {
-		result.FailureReason = policyUpdateFailureInvalid
-		return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, budgetErr
-	}
-
-	shouldPublishBudget := groupPolicyHasRetainedTarget(normalized)
-	if shouldPublishBudget && !budgetBatch.report.CanPublish() {
-		if !budgetBatch.report.Allocation.Feasible {
-			result.FailureReason = policyUpdateFailureInfeasibleBudget
-			if result.BudgetPublication.FailureReason == "" {
-				result.BudgetPublication.FailureReason = policyUpdateFailureInfeasibleBudget
-			}
-			return result,
-				schedulerPolicyChange{},
-				controllerSchedulerPreparedStart{},
-				newError(ErrInvalidPolicy, result.BudgetPublication.FailureReason)
-		}
-		if len(budgetBatch.report.SkippedPartitions) > 0 {
-			result.SkippedPartitions = append(result.SkippedPartitions[:0], budgetBatch.report.SkippedPartitions...)
-			result.FailureReason = policyUpdateFailureSkippedChild
-			return result,
-				schedulerPolicyChange{},
-				controllerSchedulerPreparedStart{},
-				newError(ErrClosed, policyUpdateFailureSkippedChild)
-		}
-
-		result.FailureReason = policyUpdateFailureInvalid
-		if result.BudgetPublication.FailureReason == "" {
-			result.BudgetPublication.FailureReason = policyUpdateFailureInvalid
-		}
-
-		return result,
-			schedulerPolicyChange{},
-			controllerSchedulerPreparedStart{},
-			newError(ErrInvalidPolicy, result.BudgetPublication.FailureReason)
-	}
-
-	if shouldPublishBudget {
-		// Admit and lock children top-down before the group runtime snapshot is
-		// published. That keeps ordinary closed-child and Pool-control failures
-		// on the no-mutation side of the publication boundary.
-		if err := budgetBatch.beginPartitionForegroundOperations(); err != nil {
-			result.SkippedPartitions = append(result.SkippedPartitions[:0], budgetBatch.report.SkippedPartitions...)
-			result.BudgetPublication = budgetBatch.report
-			result.FailureReason = policyUpdateFailureSkippedChild
-			return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
-		}
-		defer budgetBatch.endPartitionForegroundOperations()
-
-		budgetBatch.lockPartitionControllers()
-		defer budgetBatch.unlockPartitionControllers()
-
-		if err := budgetBatch.planPartitionBudgetApplications(); err != nil {
-			result.SkippedPartitions = append(result.SkippedPartitions[:0], budgetBatch.report.SkippedPartitions...)
-			result.BudgetPublication = budgetBatch.report
-			result.FailureReason = budgetBatch.report.FailureReason
-			if result.FailureReason == "" {
-				result.FailureReason = policyUpdateFailureInvalid
-			}
-			return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
-		}
-
-		result.BudgetPublication = budgetBatch.report
-		if !budgetBatch.report.CanPublish() {
-			if !budgetBatch.report.Allocation.Feasible {
-				result.FailureReason = policyUpdateFailureInfeasibleBudget
-				if result.BudgetPublication.FailureReason == "" {
-					result.BudgetPublication.FailureReason = policyUpdateFailureInfeasibleBudget
-				}
-				return result,
-					schedulerPolicyChange{},
-					controllerSchedulerPreparedStart{},
-					newError(ErrInvalidPolicy, result.BudgetPublication.FailureReason)
-			}
-			if len(budgetBatch.report.SkippedPartitions) > 0 {
-				result.SkippedPartitions = append(result.SkippedPartitions[:0], budgetBatch.report.SkippedPartitions...)
-				result.FailureReason = budgetBatch.report.FailureReason
-				if result.FailureReason == "" {
-					result.FailureReason = policyUpdateFailureSkippedChild
-				}
-				return result,
-					schedulerPolicyChange{},
-					controllerSchedulerPreparedStart{},
-					newError(ErrInvalidPolicy, result.FailureReason)
-			}
-
-			result.FailureReason = policyUpdateFailureInvalid
-			if result.BudgetPublication.FailureReason == "" {
-				result.BudgetPublication.FailureReason = policyUpdateFailureInvalid
-			}
-
-			return result,
-				schedulerPolicyChange{},
-				controllerSchedulerPreparedStart{},
-				newError(ErrInvalidPolicy, result.BudgetPublication.FailureReason)
-		}
-
-		if err := budgetBatch.beginPoolControlOperations(); err != nil {
-			result.SkippedPartitions = append(result.SkippedPartitions[:0], budgetBatch.report.SkippedPartitions...)
-			result.BudgetPublication = budgetBatch.report
-			result.FailureReason = budgetBatch.report.FailureReason
-			if result.FailureReason == "" {
-				result.FailureReason = policyUpdateFailureSkippedChild
-			}
-			return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
-		}
-		defer budgetBatch.endPoolControlOperations()
-	}
+	defer g.releaseGroupPolicyPublicationPlan(&plan)
 
 	var preparedScheduler controllerSchedulerPreparedStart
 	preparedSchedulerOwned := false
-	if schedulerChange.needsPreparedStart() {
+	if plan.schedulerChange.needsPreparedStart() {
 		var err error
 		preparedScheduler, err = g.prepareCoordinatorSchedulerStart(normalized.Coordinator)
 		if err != nil {
-			result.markSchedulerPolicyChangeFailed(schedulerChange, policyUpdateFailureReasonForSchedulerChange(schedulerChange))
+			result.markSchedulerPolicyChangeFailed(plan.schedulerChange, policyUpdateFailureReasonForSchedulerChange(plan.schedulerChange))
 			return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
 		}
 		preparedSchedulerOwned = true
@@ -333,35 +218,12 @@ func (g *PoolGroup) publishPolicyAndPlanSchedulerReconfiguration(
 		}()
 	}
 
-	// Runtime publication is the owner-visible commit point. The later apply
-	// step consumes only prevalidated plans and should not fail for normal
-	// validation, feasibility, lifecycle, or Pool-close reasons. From this point
-	// on, error reports must preserve RuntimePublished instead of hiding the
-	// committed runtime snapshot.
-	g.generation.Store(generation)
-	g.publishRuntimeSnapshot(newGroupRuntimeSnapshotWithPressure(generation, normalized, runtime.Pressure))
-
-	result.Generation = generation
-	result.RuntimePublished = true
-	result.PressurePreserved = g.currentRuntimeSnapshot().Pressure == runtime.Pressure
-
-	if shouldPublishBudget {
-		result.BudgetPublication = g.applyPlannedPartitionBudgetBatchLocked(&budgetBatch)
-		result.SkippedPartitions = append(result.SkippedPartitions[:0], result.BudgetPublication.SkippedPartitions...)
-		if !result.BudgetPublication.Published {
-			result.FailureReason = policyUpdateFailureSkippedChild
-			return result,
-				schedulerPolicyChange{},
-				controllerSchedulerPreparedStart{},
-				newError(ErrClosed, policyUpdateFailureSkippedChild)
-		}
-	} else {
-		result.BudgetPublication = budgetBatch.report
+	if err := g.commitGroupPolicyPublicationLocked(normalized, &result, &plan); err != nil {
+		return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
 	}
 
-	result.Published = true
 	preparedSchedulerOwned = false
-	return result, schedulerChange, preparedScheduler, nil
+	return result, plan.schedulerChange, preparedScheduler, nil
 }
 
 // UpdatePolicy publishes policy and returns only the operation error.

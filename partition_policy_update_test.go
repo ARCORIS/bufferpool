@@ -368,14 +368,24 @@ func TestPoolPartitionPublishPolicyConcurrentWithTickInto(t *testing.T) {
 func TestPoolPartitionPublishPolicyDoesNotCallPoolGetPut(t *testing.T) {
 	t.Parallel()
 
-	content, err := os.ReadFile("partition_policy_update.go")
-	if err != nil {
-		t.Fatalf("read partition_policy_update.go: %v", err)
+	var builder strings.Builder
+	for _, file := range []string{
+		"partition_policy_update.go",
+		"partition_policy_publication_plan.go",
+		"partition_policy_publication_commit.go",
+		"partition_policy_scheduler_update.go",
+	} {
+		content, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read %s: %v", file, err)
+		}
+		builder.Write(content)
+		builder.WriteByte('\n')
 	}
-	source := string(content)
+	source := builder.String()
 	for _, forbidden := range []string{".Get(", ".GetSize(", ".Put("} {
 		if strings.Contains(source, forbidden) {
-			t.Fatalf("partition_policy_update.go contains data-plane call %q", forbidden)
+			t.Fatalf("partition policy publication files contain data-plane call %q", forbidden)
 		}
 	}
 }

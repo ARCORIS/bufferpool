@@ -219,7 +219,7 @@ func TestPoolGroupPublishPolicyDoesNotScanShards(t *testing.T) {
 	source := groupPolicyUpdateSource(t)
 	for _, disallowed := range []string{".shards", "mustClassStateFor", "PoolPartition.TickInto"} {
 		if strings.Contains(source, disallowed) {
-			t.Fatalf("group_policy_update.go contains %q; group publication must not scan shard/class internals", disallowed)
+			t.Fatalf("group policy publication files contain %q; group publication must not scan shard/class internals", disallowed)
 		}
 	}
 }
@@ -228,7 +228,7 @@ func TestPoolGroupPublishPolicyDoesNotExecutePoolTrimDirectly(t *testing.T) {
 	source := groupPolicyUpdateSource(t)
 	for _, disallowed := range []string{".Trim(", ".TrimClass(", ".TrimShard(", ".Get(", ".Put("} {
 		if strings.Contains(source, disallowed) {
-			t.Fatalf("group_policy_update.go contains %q; group publication must not call Pool data-plane/trim APIs", disallowed)
+			t.Fatalf("group policy publication files contain %q; group publication must not call Pool data-plane/trim APIs", disallowed)
 		}
 	}
 }
@@ -346,9 +346,20 @@ func groupPolicyUpdatePartitionGeneration(t *testing.T, group *PoolGroup, partit
 
 func groupPolicyUpdateSource(t *testing.T) string {
 	t.Helper()
-	source, err := os.ReadFile("group_policy_update.go")
-	if err != nil {
-		t.Fatalf("ReadFile(group_policy_update.go) error = %v", err)
+
+	var builder strings.Builder
+	for _, file := range []string{
+		"group_policy_update.go",
+		"group_policy_publication_plan.go",
+		"group_policy_publication_commit.go",
+		"group_policy_scheduler_update.go",
+	} {
+		source, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("ReadFile(%s) error = %v", file, err)
+		}
+		builder.Write(source)
+		builder.WriteByte('\n')
 	}
-	return string(source)
+	return builder.String()
 }

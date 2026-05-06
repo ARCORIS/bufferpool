@@ -533,49 +533,49 @@ func TestPolicyUpdateDoesNotEnterPoolHotPathAST(t *testing.T) {
 }
 
 func TestGroupPolicyUpdateDoesNotCallPoolTrimDirectlyAST(t *testing.T) {
-	facts := parsePolicyPublicationASTFacts(t, "group_policy_update.go")
+	facts := parsePolicyPublicationASTFactsForFiles(t, groupPolicyPublicationASTFiles()...)
 	for _, forbidden := range []string{"Trim", "TrimClass", "TrimShard", "Get", "Put"} {
 		if facts.hasCall(forbidden) {
-			t.Fatalf("group_policy_update.go calls %q; group policy update must not call Pool data-plane/trim APIs", forbidden)
+			t.Fatalf("group policy publication files call %q; group policy update must not call Pool data-plane/trim APIs", forbidden)
 		}
 	}
 }
 
 func TestGroupPolicyUpdateDoesNotCallPoolTrimOrHotPathAST(t *testing.T) {
-	facts := parsePolicyPublicationASTFacts(t, "group_policy_update.go")
+	facts := parsePolicyPublicationASTFactsForFiles(t, groupPolicyPublicationASTFiles()...)
 	for _, forbidden := range []string{"Trim", "TrimClass", "TrimShard", "Get", "Put"} {
 		if facts.hasCall(forbidden) {
-			t.Fatalf("group_policy_update.go calls %q; group policy update must not call Pool data-plane/trim APIs", forbidden)
+			t.Fatalf("group policy publication files call %q; group policy update must not call Pool data-plane/trim APIs", forbidden)
 		}
 	}
 }
 
 func TestGroupPolicyUpdateStillDoesNotExecutePoolTrimDirectly(t *testing.T) {
-	facts := parsePolicyPublicationASTFacts(t, "group_policy_update.go")
+	facts := parsePolicyPublicationASTFactsForFiles(t, groupPolicyPublicationASTFiles()...)
 	for _, forbidden := range []string{"Trim", "TrimClass", "TrimShard"} {
 		if facts.hasCall(forbidden) {
-			t.Fatalf("group_policy_update.go calls %q; group policy update must leave physical trim to PoolPartition/Pool", forbidden)
+			t.Fatalf("group policy publication files call %q; group policy update must leave physical trim to PoolPartition/Pool", forbidden)
 		}
 	}
 }
 
 func TestGroupPolicyUpdateDoesNotScanPoolShardInternalsAST(t *testing.T) {
-	facts := parsePolicyPublicationASTFacts(t, "group_policy_update.go")
+	facts := parsePolicyPublicationASTFactsForFiles(t, groupPolicyPublicationASTFiles()...)
 	for _, forbidden := range []string{"shards", "mustClassStateFor", "PoolShard", "ClassState", "classState", "shard", "bucket", "PoolTrimPlan"} {
 		if facts.hasIdentifier(forbidden) || facts.hasSelector(forbidden) || facts.hasCall(forbidden) {
-			t.Fatalf("group_policy_update.go AST references %q; group policy update must not scan shard/class internals", forbidden)
+			t.Fatalf("group policy publication files reference %q; group policy update must not scan shard/class internals", forbidden)
 		}
 	}
 }
 
 func TestPartitionPolicyUpdateDoesNotReferencePoolGroupAST(t *testing.T) {
-	facts := parsePolicyPublicationASTFacts(t, "partition_policy_update.go")
+	facts := parsePolicyPublicationASTFactsForFiles(t, partitionPolicyPublicationASTFiles()...)
 	if facts.hasIdentifier("PoolGroup") || facts.hasSelector("PoolGroup") {
-		t.Fatalf("partition_policy_update.go AST references PoolGroup; partition policy update must stay partition-local")
+		t.Fatalf("partition policy publication files reference PoolGroup; partition policy update must stay partition-local")
 	}
 	for _, required := range []string{"planPartitionPolicyBudgetBatchLocked", "applyPlannedPoolBudgetBatchLocked", "executeTrimPlan"} {
 		if !facts.hasIdentifier(required) && !facts.hasCall(required) && !facts.hasSelector(required) {
-			t.Fatalf("partition_policy_update.go AST missing %q; partition policy update must own managed Pool control calls", required)
+			t.Fatalf("partition policy publication files missing %q; partition policy update must own managed Pool control calls", required)
 		}
 	}
 }
@@ -675,6 +675,8 @@ func TestGroupDoesNotComputeClassOrShardScoresAST(t *testing.T) {
 		"group_coordinator_publication.go",
 		"group_coordinator_report.go",
 		"group_policy_update.go",
+		"group_policy_publication_plan.go",
+		"group_policy_publication_commit.go",
 	} {
 		facts := parsePolicyPublicationASTFacts(t, file)
 		for _, forbidden := range []string{
@@ -759,6 +761,8 @@ func TestAdaptiveTrimScoringDoesNotScanFromGroup(t *testing.T) {
 		"group_coordinator_publication.go",
 		"group_coordinator_report.go",
 		"group_policy_update.go",
+		"group_policy_publication_plan.go",
+		"group_policy_publication_commit.go",
 	} {
 		facts := parsePolicyPublicationASTFacts(t, file)
 		for _, forbidden := range []string{
@@ -1074,6 +1078,47 @@ func parsePolicyPublicationASTFacts(t *testing.T, file string) policyPublication
 		return true
 	})
 	return facts
+}
+
+func parsePolicyPublicationASTFactsForFiles(t *testing.T, files ...string) policyPublicationASTFacts {
+	t.Helper()
+
+	merged := policyPublicationASTFacts{
+		identifiers: make(map[string]struct{}),
+		selectors:   make(map[string]struct{}),
+		calls:       make(map[string]struct{}),
+	}
+	for _, file := range files {
+		facts := parsePolicyPublicationASTFacts(t, file)
+		for name := range facts.identifiers {
+			merged.identifiers[name] = struct{}{}
+		}
+		for name := range facts.selectors {
+			merged.selectors[name] = struct{}{}
+		}
+		for name := range facts.calls {
+			merged.calls[name] = struct{}{}
+		}
+	}
+	return merged
+}
+
+func partitionPolicyPublicationASTFiles() []string {
+	return []string{
+		"partition_policy_update.go",
+		"partition_policy_publication_plan.go",
+		"partition_policy_publication_commit.go",
+		"partition_policy_scheduler_update.go",
+	}
+}
+
+func groupPolicyPublicationASTFiles() []string {
+	return []string{
+		"group_policy_update.go",
+		"group_policy_publication_plan.go",
+		"group_policy_publication_commit.go",
+		"group_policy_scheduler_update.go",
+	}
 }
 
 func (f policyPublicationASTFacts) hasIdentifier(name string) bool {

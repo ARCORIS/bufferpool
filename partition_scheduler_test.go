@@ -488,7 +488,12 @@ func TestPoolPartitionSchedulerCallsOnlyTickIntoAST(t *testing.T) {
 }
 
 func TestPartitionSchedulerPolicyUpdateDoesNotTouchPoolHotPath(t *testing.T) {
-	for _, file := range []string{"partition_policy_update.go", "partition_policy_scheduler_update.go"} {
+	for _, file := range []string{
+		"partition_policy_update.go",
+		"partition_policy_publication_plan.go",
+		"partition_policy_publication_commit.go",
+		"partition_policy_scheduler_update.go",
+	} {
 		facts := parsePolicyPublicationASTFacts(t, file)
 		for _, forbidden := range []string{"Get", "Put"} {
 			if facts.hasCall(forbidden) || facts.hasSelector(forbidden) {

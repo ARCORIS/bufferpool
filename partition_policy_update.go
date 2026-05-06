@@ -190,11 +190,6 @@ func (p *PoolPartition) publishPolicyAndPlanSchedulerReconfiguration(
 	error,
 ) {
 	result := newPoolPartitionPolicyPublicationResult(p.currentRuntimeSnapshot(), normalized)
-
-	// The foreground gate serializes publication with hard Close; controller.mu
-	// then serializes publication with TickInto and other applied controller
-	// mutations. Scheduler Stop is intentionally applied later, after these locks
-	// are released.
 	if err := p.beginForegroundOperation(); err != nil {
 		result.FailureReason = policyUpdateFailureClosed
 		return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
@@ -204,59 +199,20 @@ func (p *PoolPartition) publishPolicyAndPlanSchedulerReconfiguration(
 	p.controller.mu.Lock()
 	defer p.controller.mu.Unlock()
 
-	runtime := p.currentRuntimeSnapshot()
-	result = newPoolPartitionPolicyPublicationResult(runtime, normalized)
-	if err := validatePartitionPolicyPublicationCandidate(normalized, &result); err != nil {
+	plan, err := p.planPartitionPolicyPublicationLocked(normalized, &result)
+	if err != nil {
+		p.releasePartitionPolicyPublicationPlan(&plan)
 		return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
 	}
-
-	schedulerChange := classifyPartitionSchedulerPolicyChange(runtime.Policy.Controller, normalized.Controller)
-
-	if err := p.validateOwnedPoolRuntimePoliciesForPolicyPublication(&result); err != nil {
-		return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
-	}
-
-	// Plan partition-to-Pool and Pool-to-class budget publication without
-	// mutating the partition or owned Pools.
-	generation := runtime.Generation.Next()
-	budgetBatch, budgetErr := p.planPartitionPolicyBudgetBatchLocked(generation, normalized)
-	result.BudgetPublication = budgetBatch.report
-	if budgetErr != nil {
-		result.FailureReason = policyUpdateFailureInvalid
-		return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, budgetErr
-	}
-
-	shouldPublishBudget := partitionPolicyHasRetainedTarget(normalized)
-	if shouldPublishBudget && !budgetBatch.report.CanPublish() {
-		result.FailureReason = policyUpdateFailureInfeasibleBudget
-		if result.BudgetPublication.FailureReason == "" {
-			result.BudgetPublication.FailureReason = policyUpdateFailureInfeasibleBudget
-		}
-		return result,
-			schedulerPolicyChange{},
-			controllerSchedulerPreparedStart{},
-			newError(ErrInvalidPolicy, result.BudgetPublication.FailureReason)
-	}
-
-	if shouldPublishBudget {
-		// Admit Pool control gates before the partition runtime snapshot is
-		// published. After this point, planned Pool budget apply is expected to
-		// be no-fail for ordinary policy, feasibility, and Pool-close reasons.
-		if err := budgetBatch.beginPoolControlOperations(); err != nil {
-			result.BudgetPublication.FailureReason = policyUpdateFailureReasonForError(err, policyUpdateFailureClosed)
-			result.FailureReason = policyUpdateFailureClosed
-			return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
-		}
-		defer budgetBatch.endPoolControlOperations()
-	}
+	defer p.releasePartitionPolicyPublicationPlan(&plan)
 
 	var preparedScheduler controllerSchedulerPreparedStart
 	preparedSchedulerOwned := false
-	if schedulerChange.needsPreparedStart() {
+	if plan.schedulerChange.needsPreparedStart() {
 		var err error
 		preparedScheduler, err = p.prepareControllerSchedulerStart(normalized.Controller)
 		if err != nil {
-			result.markSchedulerPolicyChangeFailed(schedulerChange, policyUpdateFailureReasonForSchedulerChange(schedulerChange))
+			result.markSchedulerPolicyChangeFailed(plan.schedulerChange, policyUpdateFailureReasonForSchedulerChange(plan.schedulerChange))
 			return result, schedulerPolicyChange{}, controllerSchedulerPreparedStart{}, err
 		}
 		preparedSchedulerOwned = true
@@ -267,36 +223,10 @@ func (p *PoolPartition) publishPolicyAndPlanSchedulerReconfiguration(
 		}()
 	}
 
-	// Publish the partition runtime policy with the existing pressure signal,
-	// then apply any prevalidated child Pool budget plan. From this point on,
-	// error reports must preserve RuntimePublished instead of hiding the
-	// committed runtime snapshot.
-	p.publishRuntimeSnapshot(newPartitionRuntimeSnapshotWithPressure(generation, normalized, runtime.Pressure))
-
-	result.Generation = generation
-	result.Published = true
-	result.RuntimePublished = true
-	result.PressurePreserved = p.currentRuntimeSnapshot().Pressure == runtime.Pressure
-
-	if shouldPublishBudget {
-		result.BudgetPublication = p.applyPlannedPoolBudgetBatchLocked(&budgetBatch)
-	}
-
-	// Trim-on-shrink is a bounded foreground cleanup after successful policy and
-	// budget publication. It removes retained Pool storage only, not active
-	// leases.
-	if partitionPolicyContractsRetainedTarget(runtime.Policy, normalized) &&
-		normalized.Trim.Enabled &&
-		normalized.Trim.TrimOnPolicyShrink {
-		result.TrimPlan = newPartitionPolicyShrinkTrimPlan(normalized.Trim, runtime.Pressure.Level, len(p.registry.entries))
-		if result.TrimPlan.Enabled {
-			result.TrimAttempted = true
-			result.TrimResult = p.executeTrimPlan(result.TrimPlan)
-		}
-	}
+	p.commitPartitionPolicyPublicationLocked(normalized, &result, &plan)
 
 	preparedSchedulerOwned = false
-	return result, schedulerChange, preparedScheduler, nil
+	return result, plan.schedulerChange, preparedScheduler, nil
 }
 
 // UpdatePolicy publishes policy and returns only the operation error.
@@ -343,43 +273,6 @@ func validatePartitionPolicyPublicationCandidate(
 	if err := policy.Validate(); err != nil {
 		result.FailureReason = policyUpdateFailureInvalid
 		return err
-	}
-
-	return nil
-}
-
-// validateOwnedPoolRuntimePoliciesForPolicyPublication verifies that every
-// owned Pool still has a runtime policy that can be controlled by this
-// partition.
-//
-// Partition policy publication does not carry Pool construction shape. If a
-// Pool runtime snapshot somehow contains a shape or ownership transition from
-// its construction policy, the partition rejects publication before projecting
-// budgets. That preserves the model boundary: PoolPartition may publish
-// retained-budget targets into already-built Pools, but it may not rebuild Pool
-// classes, shards, selectors, buckets, or lease accounting.
-func (p *PoolPartition) validateOwnedPoolRuntimePoliciesForPolicyPublication(result *PoolPartitionPolicyPublicationResult) error {
-	for _, entry := range p.registry.entries {
-		runtime := entry.pool.currentRuntimeSnapshot()
-		compatibility := checkLivePolicyUpdateCompatibility(
-			entry.pool.constructionPolicy,
-			runtime.Policy,
-			poolConstructionModePartitionOwned,
-		)
-		if compatibility.Compatible {
-			continue
-		}
-
-		result.Diff.ShapeChanged = result.Diff.ShapeChanged || compatibility.Diff.Diagnostics.ShapeChanged
-		result.Diff.OwnershipChanged = result.Diff.OwnershipChanged || compatibility.Diff.Diagnostics.OwnershipChanged
-
-		reason := compatibility.FailureReason
-		if reason == "" {
-			reason = policyUpdateFailureInvalid
-		}
-
-		result.FailureReason = reason
-		return newError(ErrInvalidPolicy, reason)
 	}
 
 	return nil

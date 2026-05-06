@@ -528,7 +528,12 @@ func TestPoolGroupSchedulerCallsOnlyTickIntoAST(t *testing.T) {
 }
 
 func TestGroupSchedulerPolicyUpdateDoesNotTouchPoolHotPath(t *testing.T) {
-	for _, file := range []string{"group_policy_update.go", "group_policy_scheduler_update.go"} {
+	for _, file := range []string{
+		"group_policy_update.go",
+		"group_policy_publication_plan.go",
+		"group_policy_publication_commit.go",
+		"group_policy_scheduler_update.go",
+	} {
 		facts := parsePolicyPublicationASTFacts(t, file)
 		for _, forbidden := range []string{"Get", "Put", "Trim", "TrimClass", "TrimShard", "classState", "bucket", "shard"} {
 			if facts.hasCall(forbidden) || facts.hasSelector(forbidden) {
@@ -539,7 +544,12 @@ func TestGroupSchedulerPolicyUpdateDoesNotTouchPoolHotPath(t *testing.T) {
 }
 
 func TestGroupSchedulerPolicyUpdateDoesNotManagePartitionSchedulers(t *testing.T) {
-	for _, file := range []string{"group_policy_update.go", "group_policy_scheduler_update.go"} {
+	for _, file := range []string{
+		"group_policy_update.go",
+		"group_policy_publication_plan.go",
+		"group_policy_publication_commit.go",
+		"group_policy_scheduler_update.go",
+	} {
 		facts := parsePolicyPublicationASTFacts(t, file)
 		for _, forbidden := range []string{"startControllerScheduler", "stopControllerScheduler", "controllerScheduler"} {
 			if facts.hasIdentifier(forbidden) || facts.hasCall(forbidden) || facts.hasSelector(forbidden) {
