@@ -18,11 +18,18 @@ package bufferpool
 
 // PoolSnapshot is an observational point-in-time view of a Pool.
 //
-// Snapshot is safe for diagnostics, tests, and external metrics projection. It
-// is intentionally allocation-friendly for callers rather than allocation-free:
-// it clones Policy and allocates public class/shard slices so the caller owns
-// the returned data. Future controller ticks should use internal sampling
-// helpers instead of depending on this public diagnostic shape.
+// Runtime snapshots are read-only observations. They are caller-owned values,
+// copy-safe, and do not retain full controller reports. Snapshot does not call
+// Tick, TickInto, PublishPolicy, PublishPressure, budget publication, pressure
+// application, scheduler start/stop/retime, or trim. It may observe a
+// point-in-time approximation assembled from atomics and existing owner locks,
+// but it does not claim a transactional view across every class and shard.
+//
+// PoolSnapshot is intentionally allocation-friendly for callers rather than
+// allocation-free: it clones Policy and allocates public class/shard slices so
+// the caller owns the returned data. Future controller ticks should use
+// internal sampling helpers instead of depending on this public diagnostic
+// shape.
 //
 // The view is not a globally atomic transaction across all classes and shards.
 // Each class/shard snapshot is race-safe, but concurrent operations may make
@@ -37,8 +44,16 @@ type PoolSnapshot struct {
 	// Generation is the runtime policy publication generation observed by Pool.
 	Generation Generation
 
+	// PolicyGeneration aliases Generation for owner snapshots that distinguish
+	// runtime policy publication from owner event generation.
+	PolicyGeneration Generation
+
 	// Policy is a defensive copy of the effective runtime Policy.
 	Policy Policy
+
+	// Pressure is the immutable pressure signal currently visible to Pool
+	// return admission.
+	Pressure PressureSignal
 
 	// Classes contains one snapshot per configured size class.
 	Classes []PoolClassSnapshot
@@ -51,6 +66,12 @@ type PoolSnapshot struct {
 
 	// CurrentRetainedBytes is derived from class/shard snapshots.
 	CurrentRetainedBytes uint64
+
+	// RetainedBuffers is a compatibility alias for CurrentRetainedBuffers.
+	RetainedBuffers uint64
+
+	// RetainedBytes is a compatibility alias for CurrentRetainedBytes.
+	RetainedBytes uint64
 }
 
 // ClassCount returns the number of class snapshots.
@@ -99,6 +120,12 @@ type PoolClassSnapshot struct {
 
 	// CurrentRetainedBytes is derived from shard current retained gauges.
 	CurrentRetainedBytes uint64
+
+	// RetainedBuffers is a compatibility alias for CurrentRetainedBuffers.
+	RetainedBuffers uint64
+
+	// RetainedBytes is a compatibility alias for CurrentRetainedBytes.
+	RetainedBytes uint64
 }
 
 // ShardCount returns the number of shard snapshots in this class.
@@ -451,11 +478,15 @@ func (p *Pool) Snapshot() PoolSnapshot {
 		Name:                   p.name,
 		Lifecycle:              p.lifecycle.Load(),
 		Generation:             runtime.Generation,
+		PolicyGeneration:       runtime.Generation,
 		Policy:                 runtime.clonePolicy(),
+		Pressure:               runtime.Pressure,
 		Classes:                classes,
 		Counters:               counters,
 		CurrentRetainedBuffers: currentRetainedBuffers,
 		CurrentRetainedBytes:   currentRetainedBytes,
+		RetainedBuffers:        currentRetainedBuffers,
+		RetainedBytes:          currentRetainedBytes,
 	}
 }
 
@@ -485,6 +516,8 @@ func newPoolClassSnapshot(snapshot classStateSnapshot) PoolClassSnapshot {
 		Shards:                 shards,
 		CurrentRetainedBuffers: snapshot.CurrentRetainedBuffers,
 		CurrentRetainedBytes:   snapshot.CurrentRetainedBytes,
+		RetainedBuffers:        snapshot.CurrentRetainedBuffers,
+		RetainedBytes:          snapshot.CurrentRetainedBytes,
 	}
 }
 

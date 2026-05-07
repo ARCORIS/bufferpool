@@ -309,6 +309,22 @@ func (r *partitionActiveRegistry) dirtyIndexes(dst []int) []int {
 	return partitionActiveRegistryIndexes(dst, r.dirtyBits, len(r.names))
 }
 
+// activeCount returns the number of currently active Pool markers.
+func (r *partitionActiveRegistry) activeCount() int {
+	if r == nil {
+		return 0
+	}
+	return partitionActiveRegistryBitCount(r.activeBits, len(r.names))
+}
+
+// dirtyCount returns the number of currently dirty Pool markers.
+func (r *partitionActiveRegistry) dirtyCount() int {
+	if r == nil {
+		return 0
+	}
+	return partitionActiveRegistryBitCount(r.dirtyBits, len(r.names))
+}
+
 // generationSnapshot returns the current active-registry generation.
 func (r *partitionActiveRegistry) generationSnapshot() Generation {
 	if r == nil {
@@ -429,4 +445,16 @@ func partitionActiveRegistryIndexes(dst []int, words []atomic.Uint64, total int)
 		}
 	}
 	return dst
+}
+
+func partitionActiveRegistryBitCount(words []atomic.Uint64, total int) int {
+	count := 0
+	for chunk := range words {
+		word := words[chunk].Load()
+		if lastBits := total - chunk*64; lastBits > 0 && lastBits < 64 {
+			word &= (uint64(1) << uint(lastBits)) - 1
+		}
+		count += bits.OnesCount64(word)
+	}
+	return count
 }

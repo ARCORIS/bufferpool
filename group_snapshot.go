@@ -17,6 +17,12 @@
 package bufferpool
 
 // PoolGroupSnapshot is a diagnostic group snapshot.
+//
+// The snapshot is caller-owned and copy-safe. It is read-only inspection state:
+// it does not run coordinator ticks, tick partitions, publish policy or
+// budgets, apply pressure, execute Pool trim, or start/stop/retime schedulers.
+// Group-level consistency is observational across partition snapshots, not a
+// distributed transaction.
 type PoolGroupSnapshot struct {
 	// Name is diagnostic group metadata.
 	Name string
@@ -36,6 +42,24 @@ type PoolGroupSnapshot struct {
 	// Policy is the observed group runtime policy.
 	Policy PoolGroupPolicy
 
+	// PressureSignal is the immutable pressure signal currently published into
+	// the group runtime snapshot.
+	PressureSignal PressureSignal
+
+	// Pressure is the effective pressure interpretation for aggregate group
+	// state.
+	Pressure PoolGroupPressureSnapshot
+
+	// Budget is the aggregate group budget projection.
+	Budget PoolGroupBudgetSnapshot
+
+	// CoordinatorStatus is the retained lightweight outcome of the last group
+	// coordinator cycle.
+	CoordinatorStatus PoolGroupControllerStatus
+
+	// Scheduler describes the group-local coordinator scheduler runtime.
+	Scheduler ControllerSchedulerSnapshot
+
 	// Partitions contains diagnostic snapshots for group-owned partitions.
 	Partitions []PoolGroupPartitionSnapshot
 
@@ -47,6 +71,34 @@ type PoolGroupSnapshot struct {
 type PoolGroupPartitionSnapshot struct {
 	// Name is the group-local partition name.
 	Name string
+
+	// Lifecycle is the observed partition lifecycle state.
+	Lifecycle LifecycleState
+
+	// Generation is the observed partition state/event generation.
+	Generation Generation
+
+	// PolicyGeneration is the observed partition runtime-policy generation.
+	PolicyGeneration Generation
+
+	// PressureSignal is the partition runtime pressure signal.
+	PressureSignal PressureSignal
+
+	// Pressure is the partition effective pressure projection.
+	Pressure PartitionPressureSnapshot
+
+	// Budget is the partition budget projection.
+	Budget PartitionBudgetSnapshot
+
+	// ControllerStatus is the partition retained controller status.
+	ControllerStatus PoolPartitionControllerStatus
+
+	// Scheduler describes the partition-local scheduler runtime. Group snapshot
+	// only observes this child state; it does not manage partition schedulers.
+	Scheduler ControllerSchedulerSnapshot
+
+	// PoolCount is the number of Pools represented by the partition snapshot.
+	PoolCount int
 
 	// Partition is the partition diagnostic snapshot.
 	Partition PoolPartitionSnapshot
@@ -64,19 +116,44 @@ func (g *PoolGroup) Snapshot() PoolGroupSnapshot {
 	runtime := g.currentRuntimeSnapshot()
 	var sample PoolGroupSample
 	g.sampleWithRuntimeAndGeneration(&sample, runtime, g.generation.Load())
+
 	partitions := make([]PoolGroupPartitionSnapshot, 0, g.registry.len())
 	for _, entry := range g.registry.entries {
-		partitions = append(partitions, PoolGroupPartitionSnapshot{Name: entry.name, Partition: entry.partition.Snapshot()})
+		partitionSnapshot := entry.partition.Snapshot()
+		partitions = append(partitions, newPoolGroupPartitionSnapshot(entry.name, partitionSnapshot))
 	}
+
+	pressure := PoolGroupPressureSnapshot(newEffectivePartitionPressureSnapshot(runtime.Policy.Pressure, runtime.Pressure, sample.Aggregate))
 	return PoolGroupSnapshot{
-		Name:             g.name,
-		Lifecycle:        g.lifecycle.Load(),
-		Generation:       sample.Generation,
-		PolicyGeneration: runtime.Generation,
-		Config:           g.Config(),
-		Policy:           runtime.Policy,
-		Partitions:       partitions,
-		Metrics:          newPoolGroupMetrics(g.name, sample),
+		Name:              g.name,
+		Lifecycle:         g.lifecycle.Load(),
+		Generation:        sample.Generation,
+		PolicyGeneration:  runtime.Generation,
+		Config:            g.Config(),
+		Policy:            runtime.Policy,
+		PressureSignal:    runtime.Pressure,
+		Pressure:          pressure,
+		Budget:            newGroupBudgetSnapshot(runtime.Policy.Budget, sample),
+		CoordinatorStatus: g.ControllerStatus(),
+		Scheduler:         g.coordinatorSchedulerSnapshot(runtime),
+		Partitions:        partitions,
+		Metrics:           newPoolGroupMetrics(g.name, sample),
+	}
+}
+
+func newPoolGroupPartitionSnapshot(name string, snapshot PoolPartitionSnapshot) PoolGroupPartitionSnapshot {
+	return PoolGroupPartitionSnapshot{
+		Name:             name,
+		Lifecycle:        snapshot.Lifecycle,
+		Generation:       snapshot.Generation,
+		PolicyGeneration: snapshot.PolicyGeneration,
+		PressureSignal:   snapshot.PressureSignal,
+		Pressure:         snapshot.Pressure,
+		Budget:           snapshot.Budget,
+		ControllerStatus: snapshot.ControllerStatus,
+		Scheduler:        snapshot.Scheduler,
+		PoolCount:        snapshot.PoolCount(),
+		Partition:        snapshot,
 	}
 }
 
