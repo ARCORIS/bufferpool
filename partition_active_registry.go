@@ -448,10 +448,17 @@ func partitionActiveRegistryIndexes(dst []int, words []atomic.Uint64, total int)
 }
 
 func partitionActiveRegistryBitCount(words []atomic.Uint64, total int) int {
+	if total <= 0 {
+		return 0
+	}
 	count := 0
 	for chunk := range words {
+		start := chunk * 64
+		if start >= total {
+			return count
+		}
 		word := words[chunk].Load()
-		if lastBits := total - chunk*64; lastBits > 0 && lastBits < 64 {
+		if lastBits := total - start; lastBits < 64 {
 			word &= (uint64(1) << uint(lastBits)) - 1
 		}
 		count += bits.OnesCount64(word)

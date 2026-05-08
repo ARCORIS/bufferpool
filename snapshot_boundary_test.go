@@ -44,6 +44,22 @@ func TestPoolHotPathDoesNotReferenceSnapshots(t *testing.T) {
 	}
 }
 
+func TestPoolHotPathDoesNotReferenceSummaries(t *testing.T) {
+	for _, file := range []string{"pool_get.go", "pool_put.go"} {
+		facts := parsePolicyPublicationASTFacts(t, file)
+		for _, forbidden := range []string{
+			"Summary",
+			"PoolSummary",
+			"PoolPartitionSummary",
+			"PoolGroupSummary",
+		} {
+			if facts.hasIdentifier(forbidden) || facts.hasSelector(forbidden) || facts.hasCall(forbidden) {
+				t.Fatalf("%s references %q; Pool.Get/Put must stay summary-free", file, forbidden)
+			}
+		}
+	}
+}
+
 func TestPoolSnapshotDoesNotReferenceManagedOwners(t *testing.T) {
 	facts := parsePolicyPublicationASTFacts(t, "pool_snapshot.go")
 	for _, forbidden := range []string{
@@ -61,9 +77,31 @@ func TestPoolSnapshotDoesNotReferenceManagedOwners(t *testing.T) {
 	}
 }
 
+func TestPoolSummaryDoesNotReferenceManagedOwners(t *testing.T) {
+	facts := parsePolicyPublicationASTFacts(t, "pool_summary.go")
+	for _, forbidden := range []string{
+		"PoolPartition",
+		"PoolGroup",
+		"TickInto",
+		"PublishPolicy",
+		"PublishPressure",
+		"startControllerScheduler",
+		"startCoordinatorScheduler",
+	} {
+		if facts.hasIdentifier(forbidden) || facts.hasSelector(forbidden) || facts.hasCall(forbidden) {
+			t.Fatalf("pool_summary.go references %q; Pool summary must stay Pool-local", forbidden)
+		}
+	}
+}
+
 func TestPartitionSnapshotDoesNotTouchPoolHotPath(t *testing.T) {
 	facts := parsePolicyPublicationASTFacts(t, "partition_snapshot.go")
 	assertPolicyPublicationFileHasNoCalls(t, facts, "partition_snapshot.go", "Get", "Put", "Trim", "Tick", "TickInto")
+}
+
+func TestPartitionSummaryDoesNotTouchPoolHotPath(t *testing.T) {
+	facts := parsePolicyPublicationASTFacts(t, "partition_summary.go")
+	assertPolicyPublicationFileHasNoCalls(t, facts, "partition_summary.go", "Get", "Put", "Trim", "Tick", "TickInto")
 }
 
 func TestPartitionSnapshotDoesNotBypassPoolBoundary(t *testing.T) {
@@ -75,6 +113,15 @@ func TestPartitionSnapshotDoesNotBypassPoolBoundary(t *testing.T) {
 	}
 }
 
+func TestPartitionSummaryDoesNotBypassPoolBoundary(t *testing.T) {
+	facts := parsePolicyPublicationASTFacts(t, "partition_summary.go")
+	for _, forbidden := range []string{"classState", "bucket", "shard", "shards", "mustClassStateFor", "publishRuntimeSnapshot", "applyPlannedPoolBudgetBatchLocked", "executeTrimPlan"} {
+		if facts.hasIdentifier(forbidden) || facts.hasSelector(forbidden) || facts.hasCall(forbidden) {
+			t.Fatalf("partition_summary.go references %q; partition summary must use Pool-owned boundaries", forbidden)
+		}
+	}
+}
+
 func TestPartitionSnapshotDoesNotReferencePoolGroup(t *testing.T) {
 	facts := parsePolicyPublicationASTFacts(t, "partition_snapshot.go")
 	if facts.hasIdentifier("PoolGroup") || facts.hasSelector("PoolGroup") || facts.hasCall("PoolGroup") {
@@ -82,9 +129,21 @@ func TestPartitionSnapshotDoesNotReferencePoolGroup(t *testing.T) {
 	}
 }
 
+func TestPartitionSummaryDoesNotReferencePoolGroup(t *testing.T) {
+	facts := parsePolicyPublicationASTFacts(t, "partition_summary.go")
+	if facts.hasIdentifier("PoolGroup") || facts.hasSelector("PoolGroup") || facts.hasCall("PoolGroup") {
+		t.Fatalf("partition_summary.go references PoolGroup; partition summary must stay partition-local")
+	}
+}
+
 func TestGroupSnapshotDoesNotTouchPoolHotPath(t *testing.T) {
 	facts := parsePolicyPublicationASTFacts(t, "group_snapshot.go")
 	assertPolicyPublicationFileHasNoCalls(t, facts, "group_snapshot.go", "Get", "Put", "Trim", "TrimClass", "TrimShard")
+}
+
+func TestGroupSummaryDoesNotTouchPoolHotPath(t *testing.T) {
+	facts := parsePolicyPublicationASTFacts(t, "group_summary.go")
+	assertPolicyPublicationFileHasNoCalls(t, facts, "group_summary.go", "Get", "Put", "Trim", "TrimClass", "TrimShard")
 }
 
 func TestGroupSnapshotDoesNotScanPoolInternals(t *testing.T) {
@@ -96,9 +155,23 @@ func TestGroupSnapshotDoesNotScanPoolInternals(t *testing.T) {
 	}
 }
 
+func TestGroupSummaryDoesNotScanPoolInternals(t *testing.T) {
+	facts := parsePolicyPublicationASTFacts(t, "group_summary.go")
+	for _, forbidden := range []string{"classState", "bucket", "shard", "shards", "mustClassStateFor"} {
+		if facts.hasIdentifier(forbidden) || facts.hasSelector(forbidden) || facts.hasCall(forbidden) {
+			t.Fatalf("group_summary.go references %q; group summary must not scan Pool internals", forbidden)
+		}
+	}
+}
+
 func TestGroupSnapshotDoesNotTickPartitions(t *testing.T) {
 	facts := parsePolicyPublicationASTFacts(t, "group_snapshot.go")
 	assertPolicyPublicationFileHasNoCalls(t, facts, "group_snapshot.go", "Tick", "TickInto")
+}
+
+func TestGroupSummaryDoesNotTickPartitions(t *testing.T) {
+	facts := parsePolicyPublicationASTFacts(t, "group_summary.go")
+	assertPolicyPublicationFileHasNoCalls(t, facts, "group_summary.go", "Tick", "TickInto")
 }
 
 func TestGroupSnapshotDoesNotManagePartitionSchedulers(t *testing.T) {
@@ -112,6 +185,30 @@ func TestGroupSnapshotDoesNotManagePartitionSchedulers(t *testing.T) {
 	} {
 		if facts.hasIdentifier(forbidden) || facts.hasSelector(forbidden) || facts.hasCall(forbidden) {
 			t.Fatalf("group_snapshot.go references %q; group snapshot must not manage partition schedulers", forbidden)
+		}
+	}
+}
+
+func TestGroupSummaryDoesNotManagePartitionSchedulers(t *testing.T) {
+	facts := parsePolicyPublicationASTFacts(t, "group_summary.go")
+	for _, forbidden := range []string{
+		"startControllerScheduler",
+		"stopControllerScheduler",
+		"applyControllerSchedulerPolicyChange",
+		"applyPublishedControllerSchedulerPolicyChange",
+		"controllerScheduler",
+	} {
+		if facts.hasIdentifier(forbidden) || facts.hasSelector(forbidden) || facts.hasCall(forbidden) {
+			t.Fatalf("group_summary.go references %q; group summary must not manage partition schedulers", forbidden)
+		}
+	}
+}
+
+func TestGroupSummaryDoesNotEmbedFullSnapshots(t *testing.T) {
+	facts := parsePolicyPublicationASTFacts(t, "group_summary.go")
+	for _, forbidden := range []string{"PoolPartitionSnapshot", "PoolSnapshot"} {
+		if facts.hasIdentifier(forbidden) || facts.hasSelector(forbidden) || facts.hasCall(forbidden) {
+			t.Fatalf("group_summary.go references %q; group summary must not embed full snapshots", forbidden)
 		}
 	}
 }

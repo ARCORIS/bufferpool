@@ -25,7 +25,31 @@ import (
 var (
 	partitionBenchmarkSnapshotSink PoolPartitionSnapshot
 	groupBenchmarkSnapshotSink     PoolGroupSnapshot
+	poolBenchmarkSummarySink       PoolSummary
+	partitionBenchmarkSummarySink  PoolPartitionSummary
+	groupBenchmarkSummarySink      PoolGroupSummary
 )
+
+func BenchmarkPoolSummary(b *testing.B) {
+	pool := poolBenchmarkNewPool(b, poolTestSingleShardPolicy())
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		poolBenchmarkSummarySink = pool.Summary()
+	}
+}
+
+func BenchmarkPoolSummaryAfterActivity(b *testing.B) {
+	pool := poolBenchmarkNewPool(b, poolTestSingleShardPolicy())
+	poolBenchmarkSeedRetainedPublic(b, pool, int(KiB.Bytes()), 16)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		poolBenchmarkSummarySink = pool.Summary()
+	}
+}
 
 func BenchmarkPoolSnapshotAfterActivity(b *testing.B) {
 	pool := poolBenchmarkNewPool(b, poolTestSingleShardPolicy())
@@ -35,6 +59,16 @@ func BenchmarkPoolSnapshotAfterActivity(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		poolBenchmarkSnapshotSink = pool.Snapshot()
+	}
+}
+
+func BenchmarkPoolPartitionSummary(b *testing.B) {
+	partition := partitionBenchmarkNew(b, 4)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		partitionBenchmarkSummarySink = partition.Summary()
 	}
 }
 
@@ -62,6 +96,20 @@ func BenchmarkPoolPartitionSnapshotAfterActivity(b *testing.B) {
 	partitionBenchmarkReleaseAll(b, partition, leases)
 }
 
+func BenchmarkPoolPartitionSummaryAfterActivity(b *testing.B) {
+	partition := partitionBenchmarkNew(b, 4)
+	leases := partitionBenchmarkAcquireActive(b, partition, 16)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		partitionBenchmarkSummarySink = partition.Summary()
+	}
+	b.StopTimer()
+
+	partitionBenchmarkReleaseAll(b, partition, leases)
+}
+
 func BenchmarkPoolPartitionSnapshotSchedulerEnabled(b *testing.B) {
 	factory := newRecordingControllerSchedulerTickerFactory()
 	config := partitionPolicyUpdateConfig("alpha")
@@ -83,6 +131,37 @@ func BenchmarkPoolPartitionSnapshotSchedulerEnabled(b *testing.B) {
 	}
 }
 
+func BenchmarkPoolPartitionSummarySchedulerEnabled(b *testing.B) {
+	factory := newRecordingControllerSchedulerTickerFactory()
+	config := partitionPolicyUpdateConfig("alpha")
+	config.Policy.Controller = PartitionControllerPolicy{Enabled: true, TickInterval: time.Second}
+	partition, err := newPoolPartitionWithControllerSchedulerTickerFactory(config, factory.factory)
+	if err != nil {
+		b.Fatalf("newPoolPartitionWithControllerSchedulerTickerFactory() error = %v", err)
+	}
+	b.Cleanup(func() {
+		if closeErr := partition.Close(); closeErr != nil {
+			b.Fatalf("PoolPartition.Close() error = %v", closeErr)
+		}
+	})
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		partitionBenchmarkSummarySink = partition.Summary()
+	}
+}
+
+func BenchmarkPoolGroupSummary(b *testing.B) {
+	group := benchmarkNewPoolGroup(b, 4)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		groupBenchmarkSummarySink = group.Summary()
+	}
+}
+
 func BenchmarkPoolGroupSnapshot(b *testing.B) {
 	group := benchmarkNewPoolGroup(b, 4)
 
@@ -90,6 +169,17 @@ func BenchmarkPoolGroupSnapshot(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		groupBenchmarkSnapshotSink = group.Snapshot()
+	}
+}
+
+func BenchmarkPoolGroupSummaryAfterActivity(b *testing.B) {
+	group := benchmarkNewPoolGroup(b, 4)
+	seedPoolGroupActivity(b, group, 4)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		groupBenchmarkSummarySink = group.Summary()
 	}
 }
 
@@ -101,6 +191,21 @@ func BenchmarkPoolGroupSnapshotAfterActivity(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		groupBenchmarkSnapshotSink = group.Snapshot()
+	}
+}
+
+func BenchmarkPoolGroupSummaryManyPartitions(b *testing.B) {
+	for _, partitions := range []int{1, 4, 16} {
+		partitions := partitions
+		b.Run(fmt.Sprintf("partitions_%d", partitions), func(b *testing.B) {
+			group := benchmarkNewPoolGroup(b, partitions)
+
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				groupBenchmarkSummarySink = group.Summary()
+			}
+		})
 	}
 }
 
@@ -116,6 +221,27 @@ func BenchmarkPoolGroupSnapshotManyPartitions(b *testing.B) {
 				groupBenchmarkSnapshotSink = group.Snapshot()
 			}
 		})
+	}
+}
+
+func BenchmarkPoolGroupSummarySchedulerEnabled(b *testing.B) {
+	factory := newRecordingControllerSchedulerTickerFactory()
+	config := groupPolicyUpdateConfig("alpha")
+	config.Policy.Coordinator = PoolGroupCoordinatorPolicy{Enabled: true, TickInterval: time.Second}
+	group, err := newPoolGroupWithCoordinatorSchedulerTickerFactory(config, factory.factory)
+	if err != nil {
+		b.Fatalf("newPoolGroupWithCoordinatorSchedulerTickerFactory() error = %v", err)
+	}
+	b.Cleanup(func() {
+		if closeErr := group.Close(); closeErr != nil {
+			b.Fatalf("PoolGroup.Close() error = %v", closeErr)
+		}
+	})
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		groupBenchmarkSummarySink = group.Summary()
 	}
 }
 
