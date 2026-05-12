@@ -84,6 +84,7 @@ func TestPoolHotPathDoesNotReferenceControllerSampling(t *testing.T) {
 		for _, forbidden := range []string{
 			"controllerSampleIndexes",
 			"controllerSamplingDecision",
+			"partitionControllerSamplingDecision",
 			"PoolPartitionSample",
 			"PoolPartitionSampleScopeSelectedPools",
 			"PoolPartitionSampleScopePartition",
@@ -319,6 +320,26 @@ func TestPartitionActiveRegistryDoesNotTouchPoolHotPath(t *testing.T) {
 	} {
 		if facts.hasIdentifier(forbidden) || facts.hasSelector(forbidden) || facts.hasCall(forbidden) {
 			t.Fatalf("partition_active_registry.go references %q; active registry must stay partition-control local", forbidden)
+		}
+	}
+}
+
+func TestPartitionControllerSamplingDoesNotTouchPoolHotPath(t *testing.T) {
+	facts := parsePolicyPublicationASTFacts(t, "partition_controller_sampling.go")
+	for _, forbidden := range []string{
+		"Get",
+		"Put",
+		"classState",
+		"bucket",
+		"shard",
+		"PoolGroup",
+		"startControllerScheduler",
+		"stopControllerScheduler",
+		"StartScheduler",
+		"StopScheduler",
+	} {
+		if facts.hasIdentifier(forbidden) || facts.hasSelector(forbidden) || facts.hasCall(forbidden) {
+			t.Fatalf("partition_controller_sampling.go references %q; sampling must stay partition-control local", forbidden)
 		}
 	}
 }

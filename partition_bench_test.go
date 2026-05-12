@@ -555,6 +555,37 @@ func BenchmarkPoolPartitionWindowReset(b *testing.B) {
 	partitionBenchmarkWindowSink = window
 }
 
+func BenchmarkPartitionControllerSelectedWindowFullToSelected(b *testing.B) {
+	previous, current := partitionBenchmarkSelectedWindowSamples(1024, 16)
+	window := PoolPartitionWindow{
+		Previous: PoolPartitionSample{Pools: make([]PoolPartitionPoolSample, 0, len(previous.Pools))},
+		Current:  PoolPartitionSample{Pools: make([]PoolPartitionPoolSample, 0, len(current.Pools))},
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		window.Reset(previous, current)
+	}
+	partitionBenchmarkWindowSink = window
+}
+
+func BenchmarkPartitionControllerSelectedWindowSelectedToSelected(b *testing.B) {
+	previousFull, current := partitionBenchmarkSelectedWindowSamples(1024, 16)
+	previous := partitionBenchmarkPreviousSelectedSample(previousFull, current)
+	window := PoolPartitionWindow{
+		Previous: PoolPartitionSample{Pools: make([]PoolPartitionPoolSample, 0, len(previous.Pools))},
+		Current:  PoolPartitionSample{Pools: make([]PoolPartitionPoolSample, 0, len(current.Pools))},
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		window.Reset(previous, current)
+	}
+	partitionBenchmarkWindowSink = window
+}
+
 // BenchmarkPoolPartitionWindowRates measures window-derived ratio projection.
 func BenchmarkPoolPartitionWindowRates(b *testing.B) {
 	previous, current := partitionBenchmarkWindowSamples(16)
@@ -950,6 +981,80 @@ func partitionBenchmarkWindowSamples(poolCount int) (PoolPartitionSample, PoolPa
 		current.Pools[index] = PoolPartitionPoolSample{Name: name, Generation: Generation(1), Lifecycle: LifecycleActive}
 	}
 	return previous, current
+}
+
+func partitionBenchmarkSelectedWindowSamples(poolCount, selectedCount int) (PoolPartitionSample, PoolPartitionSample) {
+	if selectedCount > poolCount {
+		selectedCount = poolCount
+	}
+	previous := PoolPartitionSample{
+		Generation:       Generation(1),
+		PolicyGeneration: Generation(1),
+		Scope:            PoolPartitionSampleScopePartition,
+		TotalPoolCount:   poolCount,
+		SampledPoolCount: poolCount,
+		PoolCount:        poolCount,
+		Pools:            make([]PoolPartitionPoolSample, poolCount),
+	}
+	current := PoolPartitionSample{
+		Generation:       Generation(2),
+		PolicyGeneration: Generation(1),
+		Scope:            PoolPartitionSampleScopeSelectedPools,
+		TotalPoolCount:   poolCount,
+		SampledPoolCount: selectedCount,
+		PoolCount:        selectedCount,
+		Pools:            make([]PoolPartitionPoolSample, selectedCount),
+	}
+
+	start := poolCount - selectedCount
+	for index := 0; index < poolCount; index++ {
+		name := "pool_" + strconv.Itoa(index)
+		counters := PoolCountersSnapshot{
+			Gets:    uint64(100 + index),
+			Hits:    uint64(80 + index),
+			Misses:  20,
+			Puts:    uint64(90 + index),
+			Retains: uint64(70 + index),
+			Drops:   20,
+		}
+		previous.Pools[index] = PoolPartitionPoolSample{Name: name, Generation: Generation(1), Lifecycle: LifecycleActive, Counters: counters}
+		poolCountersAdd(&previous.PoolCounters, counters)
+		if index >= start {
+			currentCounters := counters
+			currentCounters.Gets += 4
+			currentCounters.Hits += 3
+			currentCounters.Misses += 1
+			currentCounters.Puts += 4
+			currentCounters.Retains += 3
+			currentCounters.Drops += 1
+			currentIndex := index - start
+			current.Pools[currentIndex] = PoolPartitionPoolSample{Name: name, Generation: Generation(2), Lifecycle: LifecycleActive, Counters: currentCounters}
+			poolCountersAdd(&current.PoolCounters, currentCounters)
+		}
+	}
+
+	return previous, current
+}
+
+func partitionBenchmarkPreviousSelectedSample(previousFull, current PoolPartitionSample) PoolPartitionSample {
+	previous := PoolPartitionSample{
+		Generation:       previousFull.Generation,
+		PolicyGeneration: previousFull.PolicyGeneration,
+		Scope:            PoolPartitionSampleScopeSelectedPools,
+		TotalPoolCount:   previousFull.TotalPoolCount,
+		SampledPoolCount: current.SampledPoolCount,
+		PoolCount:        current.SampledPoolCount,
+		Pools:            make([]PoolPartitionPoolSample, 0, len(current.Pools)),
+	}
+	for _, currentPool := range current.Pools {
+		previousPool, ok := findPoolPartitionPoolSample(previousFull, currentPool.Name)
+		if !ok {
+			continue
+		}
+		previous.Pools = append(previous.Pools, previousPool)
+		poolCountersAdd(&previous.PoolCounters, previousPool.Counters)
+	}
+	return previous
 }
 
 func partitionBenchmarkScoreWindow(poolCount int) PoolPartitionWindow {

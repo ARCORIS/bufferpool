@@ -573,11 +573,103 @@ func TestPoolGroupSnapshotPartitionActiveDirtyCountsAfterIdleExpiry(t *testing.T
 	}
 }
 
+func TestPoolPartitionSummaryActiveDirtyCountsAfterSelectedCycle(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha", "beta")
+	runSelectedCycleForSummaryTest(t, partition)
+
+	summary := partition.Summary()
+	if summary.ActivePoolCount != 1 || summary.DirtyPoolCount != 0 {
+		t.Fatalf("summary active/dirty after selected cycle = %d/%d, want 1/0", summary.ActivePoolCount, summary.DirtyPoolCount)
+	}
+}
+
+func TestPoolPartitionSnapshotActiveDirtyCountsAfterSelectedCycle(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha", "beta")
+	runSelectedCycleForSummaryTest(t, partition)
+
+	snapshot := partition.Snapshot()
+	if snapshot.ActivePoolCount != 1 || snapshot.DirtyPoolCount != 0 {
+		t.Fatalf("snapshot active/dirty after selected cycle = %d/%d, want 1/0", snapshot.ActivePoolCount, snapshot.DirtyPoolCount)
+	}
+}
+
+func TestPoolGroupSummaryPartitionActiveDirtyCountsAfterSelectedCycle(t *testing.T) {
+	group := testNewPoolGroup(t, "alpha")
+	partition, ok := group.partition("alpha")
+	if !ok {
+		t.Fatal("partition alpha not found")
+	}
+	runSelectedCycleForSummaryTest(t, partition)
+
+	summary := group.Summary()
+	if len(summary.Partitions) != 1 ||
+		summary.Partitions[0].ActivePoolCount != 1 ||
+		summary.Partitions[0].DirtyPoolCount != 0 {
+		t.Fatalf("group summary partitions = %+v, want selected-cycle active/dirty counts", summary.Partitions)
+	}
+}
+
+func TestPoolGroupSnapshotPartitionActiveDirtyCountsAfterSelectedCycle(t *testing.T) {
+	group := testNewPoolGroup(t, "alpha")
+	partition, ok := group.partition("alpha")
+	if !ok {
+		t.Fatal("partition alpha not found")
+	}
+	runSelectedCycleForSummaryTest(t, partition)
+
+	snapshot := group.Snapshot()
+	if len(snapshot.Partitions) != 1 ||
+		snapshot.Partitions[0].ActivePoolCount != 1 ||
+		snapshot.Partitions[0].DirtyPoolCount != 0 ||
+		snapshot.Partitions[0].Partition.ActivePoolCount != 1 ||
+		snapshot.Partitions[0].Partition.DirtyPoolCount != 0 {
+		t.Fatalf("group snapshot partitions = %+v, want selected-cycle active/dirty counts", snapshot.Partitions)
+	}
+}
+
+func TestSummarySnapshotDoNotClearDirtyMarkers(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha", "beta")
+	partition.activeRegistry.resetDirty()
+	requirePartitionNoError(t, partition.activeRegistry.markDirtyIndex(1))
+
+	_ = partition.Summary()
+	_ = partition.Snapshot()
+
+	if dirty := partition.controllerDirtyIndexes(nil); !reflect.DeepEqual(dirty, []int{1}) {
+		t.Fatalf("dirty indexes after summary/snapshot = %v, want [1]", dirty)
+	}
+}
+
+func TestSummarySnapshotDoNotTriggerFullScan(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha", "beta")
+	tickPartitionForSamplingTest(t, partition)
+	deactivateAllPartitionPoolsForSamplingTest(t, partition)
+	beforeCycles := partition.controller.cyclesSinceFullScan
+	beforeScope := partition.controller.lastSampleScope
+
+	_ = partition.Summary()
+	_ = partition.Snapshot()
+
+	if partition.controller.cyclesSinceFullScan != beforeCycles ||
+		partition.controller.lastSampleScope != beforeScope {
+		t.Fatalf("controller cadence after summary/snapshot = cycles %d scope %d, want %d/%d",
+			partition.controller.cyclesSinceFullScan, partition.controller.lastSampleScope, beforeCycles, beforeScope)
+	}
+}
+
 func expirePartitionActiveRegistryForSummaryTest(t *testing.T, partition *PoolPartition) {
 	t.Helper()
 	for i := 0; i < 3; i++ {
 		requirePartitionNoError(t, partition.TickInto(&PartitionControllerReport{}))
 	}
+}
+
+func runSelectedCycleForSummaryTest(t *testing.T, partition *PoolPartition) {
+	t.Helper()
+	tickPartitionForSamplingTest(t, partition)
+	deactivateAllPartitionPoolsForSamplingTest(t, partition)
+	requirePartitionNoError(t, partition.activeRegistry.markDirtyIndex(0))
+	tickPartitionForSamplingTest(t, partition)
 }
 
 func TestPoolPartitionSummaryPoolSliceCopySafety(t *testing.T) {

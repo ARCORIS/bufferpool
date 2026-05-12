@@ -196,6 +196,177 @@ func TestPoolPartitionWindowComputesClassDeltas(t *testing.T) {
 	}
 }
 
+func TestPoolPartitionWindowFullToSelectedUsesSelectedPreviousAggregate(t *testing.T) {
+	previous := testPoolPartitionWindowSample(PoolPartitionSampleScopePartition, 2,
+		testPoolPartitionWindowPool("alpha", testPoolPartitionWindowCounters(100, 80, 20, 50, 40, 10)),
+		testPoolPartitionWindowPool("beta", testPoolPartitionWindowCounters(200, 150, 50, 80, 60, 20)),
+	)
+	current := testPoolPartitionWindowSample(PoolPartitionSampleScopeSelectedPools, 2,
+		testPoolPartitionWindowPool("beta", testPoolPartitionWindowCounters(230, 170, 60, 90, 70, 20)),
+	)
+	previous.LeaseCounters.Acquisitions = 10
+	current.LeaseCounters.Acquisitions = 13
+
+	window := NewPoolPartitionWindow(previous, current)
+
+	assertPoolPartitionCounterDelta(t, window.Delta, PoolPartitionCounterDelta{
+		Gets: 30, Hits: 20, Misses: 10, Puts: 10, Retains: 10,
+		LeaseAcquisitions: 3,
+	})
+	if len(window.Pools) != 1 || window.Pools[0].Name != "beta" {
+		t.Fatalf("window pools = %+v, want beta only", window.Pools)
+	}
+	assertPoolPartitionCounterDelta(t, window.Pools[0].Delta, PoolPartitionCounterDelta{
+		Gets: 30, Hits: 20, Misses: 10, Puts: 10, Retains: 10,
+	})
+	if window.Current.Scope != PoolPartitionSampleScopeSelectedPools ||
+		window.Current.SampledPoolCount != 1 ||
+		window.Current.TotalPoolCount != 2 {
+		t.Fatalf("current selected metadata = %+v", window.Current)
+	}
+}
+
+func TestPoolPartitionWindowSelectedToSelectedUsesSelectedPreviousAggregate(t *testing.T) {
+	previous := testPoolPartitionWindowSample(PoolPartitionSampleScopeSelectedPools, 2,
+		testPoolPartitionWindowPool("beta", testPoolPartitionWindowCounters(200, 150, 50, 80, 60, 20)),
+	)
+	current := testPoolPartitionWindowSample(PoolPartitionSampleScopeSelectedPools, 2,
+		testPoolPartitionWindowPool("beta", testPoolPartitionWindowCounters(215, 160, 55, 90, 66, 24)),
+	)
+
+	window := NewPoolPartitionWindow(previous, current)
+
+	assertPoolPartitionCounterDelta(t, window.Delta, PoolPartitionCounterDelta{
+		Gets: 15, Hits: 10, Misses: 5, Puts: 10, Retains: 6, Drops: 4,
+	})
+}
+
+func TestPoolPartitionWindowSelectedToFullUsesFullAggregate(t *testing.T) {
+	previous := testPoolPartitionWindowSample(PoolPartitionSampleScopeSelectedPools, 2,
+		testPoolPartitionWindowPool("beta", testPoolPartitionWindowCounters(200, 150, 50, 80, 60, 20)),
+	)
+	current := testPoolPartitionWindowSample(PoolPartitionSampleScopePartition, 2,
+		testPoolPartitionWindowPool("alpha", testPoolPartitionWindowCounters(100, 80, 20, 50, 40, 10)),
+		testPoolPartitionWindowPool("beta", testPoolPartitionWindowCounters(215, 160, 55, 90, 66, 24)),
+	)
+
+	window := NewPoolPartitionWindow(previous, current)
+
+	assertPoolPartitionCounterDelta(t, window.Delta, PoolPartitionCounterDelta{
+		Gets: 115, Hits: 90, Misses: 25, Puts: 60, Retains: 46, Drops: 14,
+	})
+	if window.Current.Scope != PoolPartitionSampleScopePartition {
+		t.Fatalf("current scope = %d, want partition", window.Current.Scope)
+	}
+}
+
+func TestPoolPartitionWindowSelectedDoesNotTreatUnsampledPoolsAsZero(t *testing.T) {
+	previous := testPoolPartitionWindowSample(PoolPartitionSampleScopePartition, 2,
+		testPoolPartitionWindowPool("alpha", testPoolPartitionWindowCounters(1000, 900, 100, 500, 450, 50)),
+		testPoolPartitionWindowPool("beta", testPoolPartitionWindowCounters(20, 10, 10, 10, 5, 5)),
+	)
+	current := testPoolPartitionWindowSample(PoolPartitionSampleScopeSelectedPools, 2,
+		testPoolPartitionWindowPool("beta", testPoolPartitionWindowCounters(21, 11, 10, 11, 6, 5)),
+	)
+
+	window := NewPoolPartitionWindow(previous, current)
+
+	assertPoolPartitionCounterDelta(t, window.Delta, PoolPartitionCounterDelta{
+		Gets: 1, Hits: 1, Puts: 1, Retains: 1,
+	})
+}
+
+func TestPoolPartitionWindowSelectedDoesNotCreateFalseResetDelta(t *testing.T) {
+	previous := testPoolPartitionWindowSample(PoolPartitionSampleScopePartition, 2,
+		testPoolPartitionWindowPool("alpha", testPoolPartitionWindowCounters(500, 450, 50, 200, 180, 20)),
+		testPoolPartitionWindowPool("beta", testPoolPartitionWindowCounters(100, 90, 10, 40, 35, 5)),
+	)
+	current := testPoolPartitionWindowSample(PoolPartitionSampleScopeSelectedPools, 2,
+		testPoolPartitionWindowPool("beta", testPoolPartitionWindowCounters(100, 90, 10, 40, 35, 5)),
+	)
+
+	window := NewPoolPartitionWindow(previous, current)
+
+	if !window.Delta.IsZero() {
+		t.Fatalf("selected unchanged beta delta = %+v, want zero", window.Delta)
+	}
+}
+
+func TestPoolPartitionWindowSelectedKeepsPerPoolDeltasByName(t *testing.T) {
+	previous := testPoolPartitionWindowSample(PoolPartitionSampleScopePartition, 2,
+		testPoolPartitionWindowPool("alpha", testPoolPartitionWindowCounters(1, 1, 0, 1, 1, 0)),
+		testPoolPartitionWindowPool("beta", testPoolPartitionWindowCounters(10, 8, 2, 6, 5, 1)),
+	)
+	current := testPoolPartitionWindowSample(PoolPartitionSampleScopeSelectedPools, 2,
+		testPoolPartitionWindowPool("beta", testPoolPartitionWindowCounters(15, 11, 4, 9, 7, 2)),
+	)
+
+	window := NewPoolPartitionWindow(previous, current)
+
+	if len(window.Pools) != 1 || window.Pools[0].Name != "beta" {
+		t.Fatalf("window pools = %+v, want beta only", window.Pools)
+	}
+	assertPoolPartitionCounterDelta(t, window.Pools[0].Delta, PoolPartitionCounterDelta{
+		Gets: 5, Hits: 3, Misses: 2, Puts: 3, Retains: 2, Drops: 1,
+	})
+}
+
+func TestPoolPartitionWindowSelectedWithEmptyCurrentHasZeroPoolDelta(t *testing.T) {
+	previous := testPoolPartitionWindowSample(PoolPartitionSampleScopePartition, 2,
+		testPoolPartitionWindowPool("alpha", testPoolPartitionWindowCounters(100, 80, 20, 50, 40, 10)),
+		testPoolPartitionWindowPool("beta", testPoolPartitionWindowCounters(200, 150, 50, 80, 60, 20)),
+	)
+	current := testPoolPartitionWindowSample(PoolPartitionSampleScopeSelectedPools, 2)
+
+	window := NewPoolPartitionWindow(previous, current)
+
+	if len(window.Pools) != 0 {
+		t.Fatalf("window pools = %+v, want empty", window.Pools)
+	}
+	if !window.Delta.IsZero() {
+		t.Fatalf("empty selected delta = %+v, want zero", window.Delta)
+	}
+}
+
+func TestPoolPartitionWindowSelectedWithDirtyOnlyPoolComputesDeltaForDirtyPool(t *testing.T) {
+	previous := testPoolPartitionWindowSample(PoolPartitionSampleScopePartition, 2,
+		testPoolPartitionWindowPool("alpha", testPoolPartitionWindowCounters(100, 80, 20, 50, 40, 10)),
+		testPoolPartitionWindowPool("beta", testPoolPartitionWindowCounters(10, 7, 3, 5, 4, 1)),
+	)
+	current := testPoolPartitionWindowSample(PoolPartitionSampleScopeSelectedPools, 2,
+		testPoolPartitionWindowPool("alpha", testPoolPartitionWindowCounters(101, 81, 20, 51, 41, 10)),
+	)
+
+	window := NewPoolPartitionWindow(previous, current)
+
+	assertPoolPartitionCounterDelta(t, window.Delta, PoolPartitionCounterDelta{
+		Gets: 1, Hits: 1, Puts: 1, Retains: 1,
+	})
+}
+
+func TestPoolPartitionWindowSelectedCopySafety(t *testing.T) {
+	previous := testPoolPartitionWindowSample(PoolPartitionSampleScopePartition, 2,
+		testPoolPartitionWindowPool("alpha", testPoolPartitionWindowCounters(1, 1, 0, 1, 1, 0)),
+		testPoolPartitionWindowPool("beta", testPoolPartitionWindowCounters(2, 2, 0, 2, 2, 0)),
+	)
+	current := testPoolPartitionWindowSample(PoolPartitionSampleScopeSelectedPools, 2,
+		testPoolPartitionWindowPool("beta", testPoolPartitionWindowCounters(3, 3, 0, 3, 3, 0)),
+	)
+
+	var window PoolPartitionWindow
+	window.Reset(previous, current)
+	previous.Pools[1].Name = "mutated-previous"
+	current.Pools[0].Name = "mutated-current"
+	current.Pools[0].Counters.Gets = 999
+
+	if window.Previous.Pools[1].Name != "beta" || window.Current.Pools[0].Name != "beta" {
+		t.Fatalf("window retained caller-owned pool slices: previous=%+v current=%+v", window.Previous.Pools, window.Current.Pools)
+	}
+	if window.Current.Pools[0].Counters.Gets != 3 {
+		t.Fatalf("window current counter mutated = %d, want 3", window.Current.Pools[0].Counters.Gets)
+	}
+}
+
 // TestPoolPartitionWindowTreatsBackwardCountersAsCurrent verifies reset handling.
 func TestPoolPartitionWindowTreatsBackwardCountersAsCurrent(t *testing.T) {
 	previous := PoolPartitionSample{
@@ -351,5 +522,45 @@ func TestPoolPartitionWindowResetReusesPoolStorage(t *testing.T) {
 	}
 	if len(window.Current.Pools) != 0 {
 		t.Fatalf("Reset current pools = %+v, want no stale entries", window.Current.Pools)
+	}
+}
+
+func testPoolPartitionWindowCounters(gets, hits, misses, puts, retains, drops uint64) PoolCountersSnapshot {
+	return PoolCountersSnapshot{
+		Gets:    gets,
+		Hits:    hits,
+		Misses:  misses,
+		Puts:    puts,
+		Retains: retains,
+		Drops:   drops,
+	}
+}
+
+func testPoolPartitionWindowPool(name string, counters PoolCountersSnapshot) PoolPartitionPoolSample {
+	return PoolPartitionPoolSample{Name: name, Counters: counters}
+}
+
+func testPoolPartitionWindowSample(scope PoolPartitionSampleScope, total int, pools ...PoolPartitionPoolSample) PoolPartitionSample {
+	sample := PoolPartitionSample{
+		Scope:            scope,
+		TotalPoolCount:   total,
+		SampledPoolCount: len(pools),
+		PoolCount:        len(pools),
+		Pools:            append([]PoolPartitionPoolSample(nil), pools...),
+	}
+	for _, pool := range pools {
+		poolCountersAdd(&sample.PoolCounters, pool.Counters)
+	}
+	if scope == PoolPartitionSampleScopePartition {
+		sample.SampledPoolCount = total
+		sample.PoolCount = total
+	}
+	return sample
+}
+
+func assertPoolPartitionCounterDelta(t *testing.T, got, want PoolPartitionCounterDelta) {
+	t.Helper()
+	if got != want {
+		t.Fatalf("delta = %+v, want %+v", got, want)
 	}
 }

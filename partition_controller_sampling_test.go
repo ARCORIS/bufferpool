@@ -18,7 +18,11 @@ package bufferpool
 
 import (
 	"reflect"
+	"runtime"
 	"testing"
+	"time"
+
+	"arcoris.dev/bufferpool/internal/clock"
 )
 
 func TestPartitionControllerFirstTickUsesFullScan(t *testing.T) {
@@ -265,11 +269,384 @@ func TestPartitionControllerReportExposesSamplingReason(t *testing.T) {
 	}
 }
 
+func TestPartitionControllerSelectedCycleRatesUseSelectedScope(t *testing.T) {
+	_, report := runSelectedBetaActivityCycle(t)
+
+	if report.Sample.Scope != PoolPartitionSampleScopeSelectedPools || report.Sample.SampledPoolCount != 1 {
+		t.Fatalf("selected report sample = %+v", report.Sample)
+	}
+	if report.Window.Delta.Gets != 1 || report.Window.Delta.Misses != 1 || report.Rates.MissRatio != 1 {
+		t.Fatalf("selected window/rates = %+v / %+v, want one beta miss", report.Window.Delta, report.Rates)
+	}
+}
+
+func TestPartitionControllerSelectedCycleEWMADoesNotUseUnsampledReset(t *testing.T) {
+	_, report := runSelectedBetaActivityCycle(t)
+
+	if !report.EWMA.Initialized || report.EWMA.MissRatio <= 0 || report.Rates.MissRatio != 1 {
+		t.Fatalf("selected EWMA/rates = %+v / %+v, want selected beta miss input", report.EWMA, report.Rates)
+	}
+}
+
+func TestPartitionControllerSelectedCycleScoresDoNotUseUnsampledReset(t *testing.T) {
+	_, report := runSelectedBetaActivityCycle(t)
+
+	if report.Scores.Activity.Value == 0 || report.Window.Delta.Gets != 1 {
+		t.Fatalf("selected scores/window = %+v / %+v, want selected activity only", report.Scores, report.Window.Delta)
+	}
+}
+
+func TestPartitionControllerSelectedCycleReportShowsSelectedScope(t *testing.T) {
+	_, report := runSelectedBetaActivityCycle(t)
+
+	if report.SamplingFullScan ||
+		report.Sample.Scope != PoolPartitionSampleScopeSelectedPools ||
+		report.Sample.SampledPoolCount != 1 ||
+		report.Sample.TotalPoolCount != 2 {
+		t.Fatalf("selected report = %+v", report)
+	}
+}
+
+func TestPartitionControllerFullScanReportShowsPartitionScope(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha", "beta")
+	report := tickPartitionForSamplingTest(t, partition)
+
+	if !report.SamplingFullScan ||
+		report.Sample.Scope != PoolPartitionSampleScopePartition ||
+		report.Sample.SampledPoolCount != report.Sample.TotalPoolCount {
+		t.Fatalf("full report = %+v", report)
+	}
+}
+
+func TestPartitionControllerEmptySelectedCycleReportShowsSelectedScopeAndZeroSampledPools(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha", "beta")
+	tickPartitionForSamplingTest(t, partition)
+	deactivateAllPartitionPoolsForSamplingTest(t, partition)
+
+	report := tickPartitionForSamplingTest(t, partition)
+	if report.SamplingFullScan ||
+		report.Sample.Scope != PoolPartitionSampleScopeSelectedPools ||
+		report.Sample.SampledPoolCount != 0 ||
+		len(report.Sample.Pools) != 0 {
+		t.Fatalf("empty selected report = %+v", report)
+	}
+}
+
+func TestPartitionControllerSelectedSampleDoesNotShrinkUnsampledPoolBudget(t *testing.T) {
+	partition, _ := runSelectedBetaBudgetCycle(t)
+	before, after := selectedBudgetCycleAlphaSnapshots(t, partition)
+
+	if !reflect.DeepEqual(poolSnapshotClassBudgets(before), poolSnapshotClassBudgets(after)) {
+		t.Fatalf("unsampled alpha class budgets changed on selected beta cycle")
+	}
+}
+
+func TestPartitionControllerFullScanRefreshesUnsampledPoolBudget(t *testing.T) {
+	partition, _ := runSelectedBetaBudgetCycle(t)
+	partition.controller.forceFullScan = true
+
+	report := tickPartitionForSamplingTest(t, partition)
+	if report.Sample.Scope != PoolPartitionSampleScopePartition ||
+		len(report.PoolBudgetTargets) != 2 {
+		t.Fatalf("forced full scan targets = %+v scope %d", report.PoolBudgetTargets, report.Sample.Scope)
+	}
+}
+
+func TestPartitionControllerDirtyPoolReceivesBudgetPublicationWhenInactive(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha", "beta")
+	tickPartitionForSamplingTest(t, partition)
+	deactivateAllPartitionPoolsForSamplingTest(t, partition)
+	requirePartitionNoError(t, partition.activeRegistry.markDirtyIndex(0))
+
+	report := tickPartitionForSamplingTest(t, partition)
+	if report.Sample.SampledPoolCount != 1 ||
+		report.Sample.Pools[0].Name != "alpha" ||
+		len(report.PoolBudgetTargets) != 1 ||
+		report.PoolBudgetTargets[0].PoolName != "alpha" {
+		t.Fatalf("inactive dirty budget report = %+v", report)
+	}
+}
+
+func TestPartitionControllerEmptySelectedCyclePublishesNoPoolTargets(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha", "beta")
+	tickPartitionForSamplingTest(t, partition)
+	deactivateAllPartitionPoolsForSamplingTest(t, partition)
+
+	report := tickPartitionForSamplingTest(t, partition)
+	if report.Sample.SampledPoolCount != 0 ||
+		len(report.PoolBudgetTargets) != 0 ||
+		report.BudgetPublication.Published {
+		t.Fatalf("empty selected budget report = %+v", report)
+	}
+}
+
+func TestPartitionControllerProcessedDirtyIndexesDeterministic(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha", "beta", "gamma")
+	cycle := &partitionControllerCycleEvaluation{
+		sampling: partitionControllerSamplingDecision{DirtyIndexes: []int{2, 0}},
+		poolBudgetTargets: []PoolBudgetTarget{
+			{PoolName: "gamma"},
+			{PoolName: "alpha"},
+			{PoolName: "beta"},
+		},
+	}
+
+	indexes := partition.controllerProcessedDirtyIndexes(nil, cycle)
+	if !reflect.DeepEqual(indexes, []int{0, 1, 2}) {
+		t.Fatalf("processed indexes = %v, want [0 1 2]", indexes)
+	}
+}
+
+func TestPartitionControllerProcessedDirtyIndexesDeduplicatesTargetsAndDirty(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha", "beta")
+	cycle := &partitionControllerCycleEvaluation{
+		sampling: partitionControllerSamplingDecision{DirtyIndexes: []int{1, 1}},
+		poolBudgetTargets: []PoolBudgetTarget{
+			{PoolName: "beta"},
+			{PoolName: "beta"},
+		},
+	}
+
+	indexes := partition.controllerProcessedDirtyIndexes(nil, cycle)
+	if !reflect.DeepEqual(indexes, []int{1}) {
+		t.Fatalf("processed indexes = %v, want [1]", indexes)
+	}
+}
+
+func TestPartitionControllerProcessedDirtyIndexesDoesNotRequireSortedTargets(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha", "beta", "gamma")
+	cycle := &partitionControllerCycleEvaluation{
+		sampling: partitionControllerSamplingDecision{DirtyIndexes: []int{0}},
+		poolBudgetTargets: []PoolBudgetTarget{
+			{PoolName: "gamma"},
+			{PoolName: "beta"},
+		},
+	}
+
+	indexes := partition.controllerProcessedDirtyIndexes(nil, cycle)
+	if !reflect.DeepEqual(indexes, []int{0, 1, 2}) {
+		t.Fatalf("processed indexes = %v, want [0 1 2]", indexes)
+	}
+}
+
+func TestPartitionControllerProcessedDirtyIndexesIgnoresUnknownPoolTargets(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha")
+	cycle := &partitionControllerCycleEvaluation{
+		sampling:          partitionControllerSamplingDecision{DirtyIndexes: []int{0}},
+		poolBudgetTargets: []PoolBudgetTarget{{PoolName: "missing"}},
+	}
+
+	indexes := partition.controllerProcessedDirtyIndexes(nil, cycle)
+	if !reflect.DeepEqual(indexes, []int{0}) {
+		t.Fatalf("processed indexes = %v, want [0]", indexes)
+	}
+}
+
+func TestPartitionControllerDirtyMarkerSetAfterSamplingDecisionRemainsDirty(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha", "beta")
+	tickPartitionForSamplingTest(t, partition)
+	deactivateAllPartitionPoolsForSamplingTest(t, partition)
+	requirePartitionNoError(t, partition.activeRegistry.markDirtyIndex(1))
+
+	cycle := partition.evaluatePartitionControllerCycle(&PartitionControllerReport{})
+	requirePartitionNoError(t, partition.activeRegistry.markDirtyIndex(0))
+	publication, err := partition.publishPartitionControllerBudgets(&cycle)
+	requirePartitionNoError(t, err)
+	cycle.budgetPublication = publication
+	_, err = partition.commitAppliedPartitionControllerCycle(&cycle)
+	requirePartitionNoError(t, err)
+
+	if dirty := partition.controllerDirtyIndexes(nil); !reflect.DeepEqual(dirty, []int{0}) {
+		t.Fatalf("dirty indexes after post-decision dirty mark = %v, want [0]", dirty)
+	}
+}
+
+func TestPartitionControllerSelectedTrimCandidatesRestrictedToSampledPools(t *testing.T) {
+	partition := newTrimSamplingPartition(t, 16, false)
+	tickPartitionForSamplingTest(t, partition)
+	retainPartitionBuffers(t, partition, "alpha", 2, int(KiB.Bytes()))
+	retainPartitionBuffers(t, partition, "beta", 2, int(KiB.Bytes()))
+	selectOnlyPartitionPoolForSamplingTest(t, partition, "beta")
+
+	report := tickPartitionForSamplingTest(t, partition)
+	if report.Sample.Scope != PoolPartitionSampleScopeSelectedPools ||
+		!partitionTrimCandidatesContainOnly(report.TrimResult.CandidatePools, "beta") {
+		t.Fatalf("selected trim candidates = %+v sample=%+v", report.TrimResult.CandidatePools, report.Sample)
+	}
+}
+
+func TestPartitionControllerFullScanTrimCandidatesIncludePreviouslyUnsampledPools(t *testing.T) {
+	partition := newTrimSamplingPartition(t, 1, false)
+	tickPartitionForSamplingTest(t, partition)
+	retainPartitionBuffers(t, partition, "alpha", 2, int(KiB.Bytes()))
+	retainPartitionBuffers(t, partition, "beta", 2, int(KiB.Bytes()))
+	selectOnlyPartitionPoolForSamplingTest(t, partition, "beta")
+	tickPartitionForSamplingTest(t, partition)
+
+	report := tickPartitionForSamplingTest(t, partition)
+	if report.Sample.Scope != PoolPartitionSampleScopePartition ||
+		!partitionTrimCandidatesContain(report.TrimResult.CandidatePools, "alpha") {
+		t.Fatalf("full scan trim candidates = %+v sample=%+v", report.TrimResult.CandidatePools, report.Sample)
+	}
+}
+
+func TestPartitionControllerSelectedPressureDoesNotForceFullScan(t *testing.T) {
+	partition := newTrimSamplingPartition(t, 16, true)
+	tickPartitionForSamplingTest(t, partition)
+	retainPartitionBuffers(t, partition, "alpha", 1, int(KiB.Bytes()))
+	retainPartitionBuffers(t, partition, "beta", 1, int(KiB.Bytes()))
+	requirePartitionNoError(t, partition.applyPressure(PressureSignal{
+		Level:      PressureLevelCritical,
+		Source:     PressureSourceManual,
+		Generation: Generation(22),
+	}))
+	selectOnlyPartitionPoolForSamplingTest(t, partition, "beta")
+
+	report := tickPartitionForSamplingTest(t, partition)
+	if report.SamplingFullScan || report.Sample.Scope != PoolPartitionSampleScopeSelectedPools {
+		t.Fatalf("pressure selected report = full %v scope %d", report.SamplingFullScan, report.Sample.Scope)
+	}
+}
+
+func TestPartitionControllerFullScanIntervalRecoversUnsampledRetainedPressure(t *testing.T) {
+	partition := newTrimSamplingPartition(t, 1, true)
+	tickPartitionForSamplingTest(t, partition)
+	retainPartitionBuffers(t, partition, "alpha", 2, int(KiB.Bytes()))
+	retainPartitionBuffers(t, partition, "beta", 2, int(KiB.Bytes()))
+	requirePartitionNoError(t, partition.applyPressure(PressureSignal{
+		Level:      PressureLevelCritical,
+		Source:     PressureSourceManual,
+		Generation: Generation(23),
+	}))
+	selectOnlyPartitionPoolForSamplingTest(t, partition, "beta")
+	tickPartitionForSamplingTest(t, partition)
+
+	report := tickPartitionForSamplingTest(t, partition)
+	if !report.SamplingFullScan ||
+		report.Sample.Scope != PoolPartitionSampleScopePartition ||
+		!partitionTrimCandidatesContain(report.TrimResult.CandidatePools, "alpha") {
+		t.Fatalf("interval recovery trim report = %+v", report)
+	}
+}
+
+func TestPartitionControllerFullModeAlwaysFullScans(t *testing.T) {
+	config := testPartitionConfig("alpha", "beta")
+	config.Policy.Controller.Sampling = PartitionControllerSamplingPolicy{
+		Mode:             PartitionControllerSamplingModeFull,
+		FullScanInterval: 16,
+	}
+	partition, err := NewPoolPartition(config)
+	requirePartitionNoError(t, err)
+	t.Cleanup(func() { requirePartitionNoError(t, partition.Close()) })
+
+	first := tickPartitionForSamplingTest(t, partition)
+	deactivateAllPartitionPoolsForSamplingTest(t, partition)
+	second := tickPartitionForSamplingTest(t, partition)
+
+	if !first.SamplingFullScan ||
+		!second.SamplingFullScan ||
+		second.SamplingReason != partitionSamplingReasonFullPolicy {
+		t.Fatalf("full mode reports = %+v / %+v", first, second)
+	}
+}
+
+func TestPartitionControllerPolicyUpdateForcesFullScan(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha", "beta")
+	tickPartitionForSamplingTest(t, partition)
+	deactivateAllPartitionPoolsForSamplingTest(t, partition)
+
+	policy := partition.Policy()
+	policy.Controller.Sampling.FullScanInterval = 8
+	_, err := partition.PublishPolicy(policy)
+	requirePartitionNoError(t, err)
+	report := tickPartitionForSamplingTest(t, partition)
+
+	if !report.SamplingFullScan || report.SamplingReason != partitionSamplingReasonFullPolicy {
+		t.Fatalf("policy forced sampling = full %v reason %q", report.SamplingFullScan, report.SamplingReason)
+	}
+}
+
+func TestPartitionControllerFailedCycleDoesNotAdvanceFullScanCadence(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha", "beta")
+	tickPartitionForSamplingTest(t, partition)
+	deactivateAllPartitionPoolsForSamplingTest(t, partition)
+	requirePartitionNoError(t, partition.activeRegistry.markDirtyIndex(1))
+	pool, ok := partition.registry.pool("beta")
+	if !ok {
+		t.Fatal("beta pool missing")
+	}
+	requirePartitionNoError(t, pool.Close())
+
+	before := partition.controller.cyclesSinceFullScan
+	var report PartitionControllerReport
+	requirePartitionErrorIs(t, partition.TickInto(&report), ErrClosed)
+	if after := partition.controller.cyclesSinceFullScan; after != before {
+		t.Fatalf("cyclesSinceFullScan = %d, want unchanged %d", after, before)
+	}
+}
+
+func TestPartitionControllerUnpublishedCycleDoesNotAdvanceFullScanCadence(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha", "beta")
+	tickPartitionForSamplingTest(t, partition)
+	deactivateAllPartitionPoolsForSamplingTest(t, partition)
+	cycle := partition.evaluatePartitionControllerCycle(&PartitionControllerReport{})
+
+	before := partition.controller.cyclesSinceFullScan
+	var report PartitionControllerReport
+	partition.finishUnpublishedPartitionControllerCycle(&report, &cycle)
+	if after := partition.controller.cyclesSinceFullScan; after != before {
+		t.Fatalf("cyclesSinceFullScan = %d, want unchanged %d", after, before)
+	}
+}
+
+func TestPartitionControllerManualAndScheduledTicksShareSamplingCadence(t *testing.T) {
+	partition, ticker := newScheduledPartitionWithManualTicker(t, time.Second, "alpha", "beta")
+	policy := partition.Policy()
+	policy.Controller.Sampling.FullScanInterval = 1
+	_, err := partition.PublishPolicy(policy)
+	requirePartitionNoError(t, err)
+
+	ticker.tick()
+	waitForPartitionSchedulerStatus(t, partition, func(status ControllerCycleStatusSnapshot) bool {
+		return status.LastSuccessfulGeneration != NoGeneration
+	})
+	waitForPartitionControllerGateIdle(t, partition)
+	deactivateAllPartitionPoolsForSamplingTest(t, partition)
+	manual := tickPartitionForSamplingTest(t, partition)
+	if manual.Sample.Scope != PoolPartitionSampleScopeSelectedPools {
+		t.Fatalf("manual cadence tick scope = %d, want selected", manual.Sample.Scope)
+	}
+
+	ticker.tick()
+	waitForPartitionSchedulerStatus(t, partition, func(status ControllerCycleStatusSnapshot) bool {
+		return status.LastSuccessfulGeneration.After(manual.Generation)
+	})
+	waitForPartitionControllerGateIdle(t, partition)
+	partition.controller.mu.Lock()
+	scope := partition.controller.lastSampleScope
+	partition.controller.mu.Unlock()
+	if scope != PoolPartitionSampleScopePartition {
+		t.Fatalf("scheduled cadence scope = %d, want partition", scope)
+	}
+}
+
 func tickPartitionForSamplingTest(t *testing.T, partition *PoolPartition) PartitionControllerReport {
 	t.Helper()
 	var report PartitionControllerReport
 	requirePartitionNoError(t, partition.TickInto(&report))
 	return report
+}
+
+func waitForPartitionControllerGateIdle(t *testing.T, partition *PoolPartition) {
+	t.Helper()
+	for partition.controller.cycleGate.isRunning() {
+		select {
+		case <-t.Context().Done():
+			t.Fatalf("timed out waiting for partition controller gate to become idle")
+		default:
+			runtime.Gosched()
+		}
+	}
 }
 
 func deactivateAllPartitionPoolsForSamplingTest(t *testing.T, partition *PoolPartition) {
@@ -285,6 +662,31 @@ func markPartitionPoolDirtyByAcquireRelease(t *testing.T, partition *PoolPartiti
 	lease, err := partition.Acquire(poolName, 300)
 	requirePartitionNoError(t, err)
 	requirePartitionNoError(t, partition.Release(lease, lease.Buffer()))
+}
+
+func performPartitionActivityForSamplingTest(t *testing.T, partition *PoolPartition, poolName string, count int) {
+	t.Helper()
+	for i := 0; i < count; i++ {
+		markPartitionPoolDirtyByAcquireRelease(t, partition, poolName)
+	}
+}
+
+func runSelectedBetaActivityCycle(t *testing.T) (*PoolPartition, PartitionControllerReport) {
+	t.Helper()
+	partition := testNewPoolPartition(t, "alpha", "beta")
+	manual := clock.NewManual(time.Unix(100, 0))
+	partition.controller.clock = manual
+
+	performPartitionActivityForSamplingTest(t, partition, "alpha", 8)
+	performPartitionActivityForSamplingTest(t, partition, "beta", 5)
+	tickPartitionForSamplingTest(t, partition)
+
+	requirePartitionNoError(t, partition.activeRegistry.markInactiveIndex(0))
+	partition.activeRegistry.resetDirty()
+	markPartitionPoolDirtyByAcquireRelease(t, partition, "beta")
+	manual.Advance(time.Second)
+
+	return partition, tickPartitionForSamplingTest(t, partition)
 }
 
 func runSelectedBetaBudgetCycle(t *testing.T) (*PoolPartition, PartitionControllerReport) {
@@ -320,4 +722,58 @@ func poolSnapshotClassBudgets(snapshot PoolSnapshot) []PoolClassBudgetSnapshot {
 		budgets[index] = snapshot.Classes[index].Budget
 	}
 	return budgets
+}
+
+func newTrimSamplingPartition(t *testing.T, fullScanInterval uint64, trimOnPressure bool) *PoolPartition {
+	t.Helper()
+	config := testPartitionConfig("alpha", "beta")
+	config.Policy.Controller.Sampling = PartitionControllerSamplingPolicy{
+		Mode:             PartitionControllerSamplingModeActive,
+		FullScanInterval: fullScanInterval,
+	}
+	config.Policy.Trim = PartitionTrimPolicy{
+		Enabled:                   true,
+		MaxPoolsPerCycle:          2,
+		MaxBuffersPerCycle:        8,
+		MaxBytesPerCycle:          SizeFromBytes(8 * KiB.Bytes()),
+		MaxClassesPerPoolPerCycle: 4,
+		MaxShardsPerClassPerCycle: 4,
+		TrimOnPressure:            trimOnPressure,
+	}
+	partition, err := NewPoolPartition(config)
+	requirePartitionNoError(t, err)
+	t.Cleanup(func() { requirePartitionNoError(t, partition.Close()) })
+	return partition
+}
+
+func selectOnlyPartitionPoolForSamplingTest(t *testing.T, partition *PoolPartition, poolName string) {
+	t.Helper()
+	deactivateAllPartitionPoolsForSamplingTest(t, partition)
+	index, ok := partition.registry.poolIndex(poolName)
+	if !ok {
+		t.Fatalf("pool %q not found", poolName)
+	}
+	requirePartitionNoError(t, partition.activeRegistry.markActiveIndex(index))
+	requirePartitionNoError(t, partition.activeRegistry.markDirtyIndex(index))
+}
+
+func partitionTrimCandidatesContain(candidates []PartitionTrimCandidate, poolName string) bool {
+	for _, candidate := range candidates {
+		if candidate.PoolName == poolName {
+			return true
+		}
+	}
+	return false
+}
+
+func partitionTrimCandidatesContainOnly(candidates []PartitionTrimCandidate, poolName string) bool {
+	if len(candidates) == 0 {
+		return false
+	}
+	for _, candidate := range candidates {
+		if candidate.PoolName != poolName {
+			return false
+		}
+	}
+	return true
 }

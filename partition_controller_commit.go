@@ -34,6 +34,8 @@ func (p *PoolPartition) commitAppliedPartitionControllerCycle(
 		return PartitionTrimResult{}, err
 	}
 
+	// Selected ticks trim only selected candidates; full-scan cadence handles
+	// recovery for inactive retained Pools without pressure-forced escalation.
 	trimResult := p.executeTrimPlanWithScoring(cycle.trimPlan, newPartitionTrimScoringContext(cycle.window), cycle.sampling.Indexes)
 
 	processedDirty := p.controllerProcessedDirtyIndexes(nil, cycle)
@@ -69,5 +71,5 @@ func (p *PoolPartition) controllerProcessedDirtyIndexes(dst []int, cycle *partit
 			targetIndexes = append(targetIndexes, index)
 		}
 	}
-	return mergePartitionIndexSets(dst, targetIndexes, cycle.sampling.DirtyIndexes)
+	return uniquePartitionIndexes(dst, p.registry.len(), targetIndexes, cycle.sampling.DirtyIndexes)
 }

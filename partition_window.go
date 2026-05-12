@@ -172,6 +172,11 @@ func (d PoolPartitionCounterDelta) IsZero() bool {
 // to move backwards, the delta treats Current as the post-reset value. That
 // makes reset or reconstruction visible as a fresh baseline instead of wrapping
 // unsigned counters.
+//
+// Delta is a full-partition Pool delta only when Current.Scope is partition. For
+// selected samples, Pool counter deltas are scoped to Current.Pools; unsampled
+// Pools are not interpreted as zero movement or reset. Lease counters remain
+// partition-wide until a selected lease model exists.
 type PoolPartitionWindow struct {
 	// Generation is the current sample partition generation.
 	Generation Generation
@@ -212,13 +217,45 @@ func (w *PoolPartitionWindow) Reset(previous, current PoolPartitionSample) {
 	w.PolicyGeneration = current.PolicyGeneration
 	w.Previous = copyPoolPartitionSampleInto(w.Previous, previous)
 	w.Current = copyPoolPartitionSampleInto(w.Current, current)
-	w.Delta = newPoolPartitionCounterDelta(previous, current)
+	w.Delta = newPoolPartitionCounterDeltaForScope(previous, current)
 	w.Pools = copyPoolPartitionPoolWindowsInto(w.Pools, previous, current)
 }
 
 // newPoolPartitionCounterDelta computes raw counter movement between samples.
 func newPoolPartitionCounterDelta(previous, current PoolPartitionSample) PoolPartitionCounterDelta {
-	return newPoolPartitionPoolCounterDelta(previous.PoolCounters, current.PoolCounters, previous.LeaseCounters, current.LeaseCounters)
+	return newPoolPartitionCounterDeltaForScope(previous, current)
+}
+
+// newPoolPartitionCounterDeltaForScope computes aggregate movement with the
+// current sample scope. Selected samples are controller inputs for sampled Pools,
+// not evidence that unsampled Pools had zero movement.
+func newPoolPartitionCounterDeltaForScope(previous, current PoolPartitionSample) PoolPartitionCounterDelta {
+	previousPools := previous.PoolCounters
+	currentPools := current.PoolCounters
+	if current.Scope == PoolPartitionSampleScopeSelectedPools {
+		previousPools = previousPoolCountersForCurrentSelection(previous, current)
+		currentPools = currentPoolCountersForCurrentSelection(current)
+	}
+	return newPoolPartitionPoolCounterDelta(previousPools, currentPools, previous.LeaseCounters, current.LeaseCounters)
+}
+
+func previousPoolCountersForCurrentSelection(previous, current PoolPartitionSample) PoolCountersSnapshot {
+	var counters PoolCountersSnapshot
+	for _, currentPool := range current.Pools {
+		previousPool, ok := findPoolPartitionPoolSample(previous, currentPool.Name)
+		if ok {
+			poolCountersAdd(&counters, previousPool.Counters)
+		}
+	}
+	return counters
+}
+
+func currentPoolCountersForCurrentSelection(current PoolPartitionSample) PoolCountersSnapshot {
+	var counters PoolCountersSnapshot
+	for _, pool := range current.Pools {
+		poolCountersAdd(&counters, pool.Counters)
+	}
+	return counters
 }
 
 // newPoolPartitionPoolCounterDelta computes raw Pool counter movement.
