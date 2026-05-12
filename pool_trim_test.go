@@ -251,7 +251,7 @@ func TestTrimVictimScoreUsesStableTieBreakers(t *testing.T) {
 	seedPoolRetainedBuffers(t, alpha, 1, 512)
 	seedPoolRetainedBuffers(t, beta, 1, 512)
 
-	candidates := partitionTrimCandidateReports(partition.partitionTrimCandidates(PressureLevelNormal, partitionTrimScoringContext{}))
+	candidates := partitionTrimCandidateReports(partition.partitionTrimCandidates(PressureLevelNormal, partitionTrimScoringContext{}, nil))
 	if len(candidates) < 2 || candidates[0].PoolName != "alpha" || candidates[1].PoolName != "beta" {
 		t.Fatalf("partition candidates = %+v, want stable name tie-breaker alpha then beta", candidates)
 	}

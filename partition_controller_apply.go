@@ -18,54 +18,133 @@ package bufferpool
 
 import "time"
 
-// controllerSampleIndexes returns deterministic Pool indexes for one controller
-// cycle.
-//
-// The normal path samples active and dirty Pools. Periodic full scans are still
-// manual foreground work and only revalidate inactive Pools; they do not start a
-// background controller or add Pool hot-path dependencies.
-func (p *PoolPartition) controllerSampleIndexes(dst []int) []int {
-	if p.controller.cycles%partitionControllerFullScanInterval == 0 {
-		return p.allPartitionPoolIndexes(dst)
-	}
-	active := p.activeRegistry.activeIndexes(dst)
-	dirty := p.activeRegistry.dirtyIndexes(nil)
-	return unionPartitionPoolIndexes(active, dirty, p.registry.len())
+const (
+	partitionSamplingReasonFullInitial  = "partition_sampling_full_initial"
+	partitionSamplingReasonFullInterval = "partition_sampling_full_interval"
+	partitionSamplingReasonFullPolicy   = "partition_sampling_full_policy"
+	partitionSamplingReasonActiveDirty  = "partition_sampling_active_dirty"
+	partitionSamplingReasonActive       = "partition_sampling_active"
+	partitionSamplingReasonDirty        = "partition_sampling_dirty"
+	partitionSamplingReasonEmpty        = "partition_sampling_empty"
+)
+
+type partitionControllerSamplingDecision struct {
+	Scope PoolPartitionSampleScope
+
+	Indexes []int
+
+	FullScan          bool
+	SelectedPoolCount int
+	TotalPoolCount    int
+
+	ActivePoolCount int
+	DirtyPoolCount  int
+
+	ActiveIndexes []int
+	DirtyIndexes  []int
+
+	Reason string
 }
 
-// allPartitionPoolIndexes appends every registry index in ascending order.
-func (p *PoolPartition) allPartitionPoolIndexes(dst []int) []int {
+// controllerSamplingDecision selects the Pool indexes for one controller cycle.
+//
+// Active sampling uses active union dirty indexes. Dirty indexes are included
+// even when inactive, while recovery full scans keep inactive Pools from being
+// invisible forever.
+func (p *PoolPartition) controllerSamplingDecision(dst []int) partitionControllerSamplingDecision {
+	p.mustBeInitialized()
+
+	total := p.registry.len()
+	active := p.activeRegistry.activeIndexes(nil)
+	dirty := p.activeRegistry.dirtyIndexes(nil)
+	policy := p.currentRuntimeSnapshot().Policy.Controller.Sampling.Normalize()
+
+	decision := partitionControllerSamplingDecision{
+		Scope:           PoolPartitionSampleScopeSelectedPools,
+		TotalPoolCount:  total,
+		ActivePoolCount: len(active),
+		DirtyPoolCount:  len(dirty),
+		ActiveIndexes:   active,
+		DirtyIndexes:    dirty,
+	}
+
+	reason := selectedPartitionSamplingReason(active, dirty)
+	indexes := mergePartitionIndexSets(dst, active, dirty)
+	if policy.Mode == PartitionControllerSamplingModeFull {
+		reason = partitionSamplingReasonFullPolicy
+		indexes = allPartitionIndexes(dst, total)
+		decision.Scope = PoolPartitionSampleScopePartition
+		decision.FullScan = true
+	} else if !p.controller.hasPreviousSample {
+		reason = partitionSamplingReasonFullInitial
+		indexes = allPartitionIndexes(dst, total)
+		decision.Scope = PoolPartitionSampleScopePartition
+		decision.FullScan = true
+	} else if p.controller.forceFullScan {
+		reason = partitionSamplingReasonFullPolicy
+		indexes = allPartitionIndexes(dst, total)
+		decision.Scope = PoolPartitionSampleScopePartition
+		decision.FullScan = true
+	} else if shouldRunPartitionFullScan(p.controller.cyclesSinceFullScan, policy.FullScanInterval) {
+		reason = partitionSamplingReasonFullInterval
+		indexes = allPartitionIndexes(dst, total)
+		decision.Scope = PoolPartitionSampleScopePartition
+		decision.FullScan = true
+	}
+
+	decision.Indexes = indexes
+	decision.SelectedPoolCount = len(indexes)
+	decision.Reason = reason
+	return decision
+}
+
+func selectedPartitionSamplingReason(active, dirty []int) string {
+	switch {
+	case len(active) > 0 && len(dirty) > 0:
+		return partitionSamplingReasonActiveDirty
+	case len(active) > 0:
+		return partitionSamplingReasonActive
+	case len(dirty) > 0:
+		return partitionSamplingReasonDirty
+	default:
+		return partitionSamplingReasonEmpty
+	}
+}
+
+func shouldRunPartitionFullScan(cyclesSinceFullScan uint64, interval uint64) bool {
+	return interval > 0 && cyclesSinceFullScan >= interval
+}
+
+// allPartitionIndexes appends every registry index in ascending order.
+func allPartitionIndexes(dst []int, total int) []int {
 	dst = dst[:0]
-	for index := range p.registry.entries {
+	for index := 0; index < total; index++ {
 		dst = append(dst, index)
 	}
 	return dst
 }
 
-// unionPartitionPoolIndexes merges active and dirty indexes in deterministic
-// ascending index order.
-func unionPartitionPoolIndexes(active []int, dirty []int, total int) []int {
-	if total <= 0 {
-		return active[:0]
-	}
-	selected := make([]bool, total)
-	for _, index := range active {
-		if index >= 0 && index < total {
-			selected[index] = true
+// mergePartitionIndexSets returns active union dirty indexes in registry order.
+func mergePartitionIndexSets(dst, a, b []int) []int {
+	dst = dst[:0]
+	left, right := 0, 0
+	for left < len(a) && right < len(b) {
+		switch {
+		case a[left] < b[right]:
+			dst = append(dst, a[left])
+			left++
+		case b[right] < a[left]:
+			dst = append(dst, b[right])
+			right++
+		default:
+			dst = append(dst, a[left])
+			left++
+			right++
 		}
 	}
-	for _, index := range dirty {
-		if index >= 0 && index < total {
-			selected[index] = true
-		}
-	}
-	active = active[:0]
-	for index, ok := range selected {
-		if ok {
-			active = append(active, index)
-		}
-	}
-	return active
+	dst = append(dst, a[left:]...)
+	dst = append(dst, b[right:]...)
+	return dst
 }
 
 // controllerPoolActivityDeltas returns one activity bit per sampled Pool index.
@@ -193,7 +272,7 @@ func (p *PoolPartition) controllerPoolBudgetReport(
 	}
 
 	// Phase 3: allocate the retained parent budget and build the report shell.
-	retainedBytes := runtime.Policy.Budget.MaxRetainedBytes
+	retainedBytes := controllerBudgetRetainedBytesForWindow(runtime.Policy.Budget, window, inputs)
 	if retainedBytes.IsZero() {
 		retainedBytes = SizeFromBytes(partitionControllerDefaultRetainedBudget(p, inputs))
 	}
@@ -230,6 +309,27 @@ func (p *PoolPartition) controllerPoolBudgetReport(
 	report.Targets = targets
 
 	return report
+}
+
+func controllerBudgetRetainedBytesForWindow(
+	policy PartitionBudgetPolicy,
+	window PoolPartitionWindow,
+	inputs []poolBudgetAllocationInput,
+) Size {
+	if !controllerWindowUsesSelectedPools(window) {
+		return policy.MaxRetainedBytes
+	}
+
+	var total uint64
+	for _, input := range inputs {
+		total = poolSaturatingAdd(total, input.BaseRetainedBytes.Bytes())
+	}
+	return SizeFromBytes(total)
+}
+
+func controllerWindowUsesSelectedPools(window PoolPartitionWindow) bool {
+	return window.Current.Scope == PoolPartitionSampleScopeSelectedPools &&
+		window.Current.SampledPoolCount < window.Current.TotalPoolCount
 }
 
 // controllerClassBudgetReport computes class targets for one Pool budget target.

@@ -313,8 +313,8 @@ func TestPartitionTrimCandidateOrderingDeterministic(t *testing.T) {
 		t.Fatalf("beta applyClassBudgets() error = %v", err)
 	}
 
-	first := partitionTrimCandidateReports(partition.partitionTrimCandidates(PressureLevelNormal, partitionTrimScoringContext{}))
-	second := partitionTrimCandidateReports(partition.partitionTrimCandidates(PressureLevelNormal, partitionTrimScoringContext{}))
+	first := partitionTrimCandidateReports(partition.partitionTrimCandidates(PressureLevelNormal, partitionTrimScoringContext{}, nil))
+	second := partitionTrimCandidateReports(partition.partitionTrimCandidates(PressureLevelNormal, partitionTrimScoringContext{}, nil))
 	if !reflect.DeepEqual(first, second) {
 		t.Fatalf("candidate order is not deterministic: first=%+v second=%+v", first, second)
 	}
@@ -344,7 +344,7 @@ func TestPartitionTrimCandidateOrderingUsesTrimVictimScore(t *testing.T) {
 	seedPoolRetainedBuffers(t, alpha, 1, 1024)
 	seedPoolClassRetainedBuffer(t, beta, ClassID(0), 1024)
 
-	candidates := partitionTrimCandidateReports(partition.partitionTrimCandidates(PressureLevelNormal, partitionTrimScoringContext{}))
+	candidates := partitionTrimCandidateReports(partition.partitionTrimCandidates(PressureLevelNormal, partitionTrimScoringContext{}, nil))
 	if len(candidates) < 2 {
 		t.Fatalf("partition candidates = %+v, want two retained Pools", candidates)
 	}
@@ -383,7 +383,7 @@ func TestPartitionTrimCandidateOrderingUsesRecentActivityColdness(t *testing.T) 
 			"beta":  0,
 		},
 	}
-	candidates := partitionTrimCandidateReports(partition.partitionTrimCandidates(PressureLevelNormal, scoring))
+	candidates := partitionTrimCandidateReports(partition.partitionTrimCandidates(PressureLevelNormal, scoring, nil))
 	if len(candidates) < 2 || candidates[0].PoolName != "beta" {
 		t.Fatalf("partition candidates = %+v, want colder beta selected before hot alpha", candidates)
 	}
@@ -566,8 +566,8 @@ func TestAdaptiveTrimScoringDeterministicAcrossRuns(t *testing.T) {
 	seedPoolRetainedBuffers(t, alpha, 1, 512)
 	seedPoolRetainedBuffers(t, beta, 1, 512)
 
-	first := partitionTrimCandidateReports(partition.partitionTrimCandidates(PressureLevelHigh, partitionTrimScoringContext{}))
-	second := partitionTrimCandidateReports(partition.partitionTrimCandidates(PressureLevelHigh, partitionTrimScoringContext{}))
+	first := partitionTrimCandidateReports(partition.partitionTrimCandidates(PressureLevelHigh, partitionTrimScoringContext{}, nil))
+	second := partitionTrimCandidateReports(partition.partitionTrimCandidates(PressureLevelHigh, partitionTrimScoringContext{}, nil))
 	if !reflect.DeepEqual(first, second) {
 		t.Fatalf("adaptive trim candidate order changed across runs: first=%+v second=%+v", first, second)
 	}

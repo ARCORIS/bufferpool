@@ -402,9 +402,9 @@ func TestPoolGroupTickNoBudgetTargetsStatusSkipped(t *testing.T) {
 
 func TestPoolPartitionTickNoBudgetTargetsCanStatusAppliedWhenControllerStateCommitted(t *testing.T) {
 	partition := testNewPoolPartition(t, "primary")
+	requirePartitionNoError(t, partition.TickInto(&PartitionControllerReport{}))
 	requirePartitionNoError(t, partition.activeRegistry.markInactiveIndex(0))
 	partition.activeRegistry.resetDirty()
-	partition.controller.cycles = 1
 
 	var report PartitionControllerReport
 	requirePartitionNoError(t, partition.TickInto(&report))

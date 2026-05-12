@@ -100,6 +100,12 @@ type PoolGroupPartitionSnapshot struct {
 	// PoolCount is the number of Pools represented by the partition snapshot.
 	PoolCount int
 
+	// ActivePoolCount is the number of active Pool markers in the partition.
+	ActivePoolCount int
+
+	// DirtyPoolCount is the number of dirty Pool markers in the partition.
+	DirtyPoolCount int
+
 	// Partition is the partition diagnostic snapshot.
 	Partition PoolPartitionSnapshot
 }
@@ -153,6 +159,8 @@ func newPoolGroupPartitionSnapshot(name string, snapshot PoolPartitionSnapshot) 
 		ControllerStatus: snapshot.ControllerStatus,
 		Scheduler:        snapshot.Scheduler,
 		PoolCount:        snapshot.PoolCount(),
+		ActivePoolCount:  snapshot.ActivePoolCount,
+		DirtyPoolCount:   snapshot.DirtyPoolCount,
 		Partition:        snapshot,
 	}
 }

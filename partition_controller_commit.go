@@ -18,33 +18,56 @@ package bufferpool
 
 // commitAppliedPartitionControllerCycle performs the applied-cycle side effects.
 //
-// Active-registry observation is the last normally fallible bookkeeping step
-// before physical trim. It uses sampled registry indexes, so an error indicates
-// an internal index invariant failure; running it before trim prevents a Failed
-// status from hiding already-executed trim work. Physical trim then runs before
-// controller sample/EWMA state is committed, preserving the existing applied
-// tick ordering.
+// Active-registry observation uses sampled registry indexes, so an error
+// indicates an internal index invariant failure. Running it before trim prevents
+// a Failed status from hiding already-executed trim work. Physical trim then
+// runs before dirty markers, sample, and EWMA state are committed, preserving
+// the applied tick ordering.
 func (p *PoolPartition) commitAppliedPartitionControllerCycle(
 	cycle *partitionControllerCycleEvaluation,
 ) (PartitionTrimResult, error) {
 	if err := p.activeRegistry.observeControllerActivityWithDirtyIndexes(
-		cycle.indexes,
+		cycle.sampling.Indexes,
 		cycle.activeDeltas,
-		cycle.dirtyIndexes,
+		cycle.sampling.DirtyIndexes,
 	); err != nil {
 		return PartitionTrimResult{}, err
 	}
 
-	trimResult := p.executeTrimPlanWithScoring(cycle.trimPlan, newPartitionTrimScoringContext(cycle.window))
+	trimResult := p.executeTrimPlanWithScoring(cycle.trimPlan, newPartitionTrimScoringContext(cycle.window), cycle.sampling.Indexes)
 
-	p.markDirtyProcessed()
+	processedDirty := p.controllerProcessedDirtyIndexes(nil, cycle)
+	if err := p.markDirtyIndexesProcessed(processedDirty); err != nil {
+		return PartitionTrimResult{}, err
+	}
 	p.controller.previousSample = copyPoolPartitionSampleInto(p.controller.previousSample, cycle.sample)
 	p.controller.previousSampleTime = cycle.now
 	p.controller.hasPreviousSample = true
 	p.controller.ewma = cycle.ewma
 	p.controller.ewmaByPoolClass = cycle.nextClassEWMA
 	p.controller.cycles++
+	if cycle.sampling.FullScan {
+		p.controller.cyclesSinceFullScan = 0
+	} else {
+		p.controller.cyclesSinceFullScan++
+	}
+	p.controller.forceFullScan = false
+	p.controller.lastSampleScope = cycle.sampling.Scope
 	_ = p.controller.generation.Advance()
 
 	return trimResult, nil
+}
+
+func (p *PoolPartition) controllerProcessedDirtyIndexes(dst []int, cycle *partitionControllerCycleEvaluation) []int {
+	if cycle == nil {
+		return dst[:0]
+	}
+	targetIndexes := make([]int, 0, len(cycle.poolBudgetTargets))
+	for _, target := range cycle.poolBudgetTargets {
+		index, ok := p.registry.poolIndex(target.PoolName)
+		if ok {
+			targetIndexes = append(targetIndexes, index)
+		}
+	}
+	return mergePartitionIndexSets(dst, targetIndexes, cycle.sampling.DirtyIndexes)
 }

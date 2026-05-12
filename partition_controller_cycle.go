@@ -27,8 +27,8 @@ type partitionControllerCycleEvaluation struct {
 	runtime    *partitionRuntimeSnapshot
 	now        time.Time
 
-	indexes []int
-	sample  PoolPartitionSample
+	sampling partitionControllerSamplingDecision
+	sample   PoolPartitionSample
 
 	previous PoolPartitionSample
 	elapsed  time.Duration
@@ -45,7 +45,6 @@ type partitionControllerCycleEvaluation struct {
 
 	trimPlan PartitionTrimPlan
 
-	dirtyIndexes []int
 	activeDeltas []bool
 
 	budgetPublication PoolPartitionBudgetPublicationReport

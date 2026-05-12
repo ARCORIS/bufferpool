@@ -60,6 +60,43 @@ func TestPoolHotPathDoesNotReferenceSummaries(t *testing.T) {
 	}
 }
 
+func TestPoolHotPathDoesNotReferenceActiveRegistry(t *testing.T) {
+	for _, file := range []string{"pool_get.go", "pool_put.go"} {
+		facts := parsePolicyPublicationASTFacts(t, file)
+		for _, forbidden := range []string{
+			"partitionActiveRegistry",
+			"activeRegistry",
+			"markActive",
+			"markDirty",
+			"markPoolActiveAndDirty",
+			"markReleasedLeasePoolDirty",
+		} {
+			if facts.hasIdentifier(forbidden) || facts.hasSelector(forbidden) || facts.hasCall(forbidden) {
+				t.Fatalf("%s references %q; Pool.Get/Put must not mark active registry state", file, forbidden)
+			}
+		}
+	}
+}
+
+func TestPoolHotPathDoesNotReferenceControllerSampling(t *testing.T) {
+	for _, file := range []string{"pool_get.go", "pool_put.go"} {
+		facts := parsePolicyPublicationASTFacts(t, file)
+		for _, forbidden := range []string{
+			"controllerSampleIndexes",
+			"controllerSamplingDecision",
+			"PoolPartitionSample",
+			"PoolPartitionSampleScopeSelectedPools",
+			"PoolPartitionSampleScopePartition",
+			"Summary",
+			"Snapshot",
+		} {
+			if facts.hasIdentifier(forbidden) || facts.hasSelector(forbidden) || facts.hasCall(forbidden) {
+				t.Fatalf("%s references %q; Pool.Get/Put must stay controller-sampling-free", file, forbidden)
+			}
+		}
+	}
+}
+
 func TestPoolSnapshotDoesNotReferenceManagedOwners(t *testing.T) {
 	facts := parsePolicyPublicationASTFacts(t, "pool_snapshot.go")
 	for _, forbidden := range []string{
@@ -136,6 +173,35 @@ func TestPartitionSummaryDoesNotReferencePoolGroup(t *testing.T) {
 	}
 }
 
+func TestSnapshotSummaryDoesNotMutateActiveRegistry(t *testing.T) {
+	facts := parsePolicyPublicationASTFactsForFiles(t,
+		"pool_summary.go",
+		"pool_snapshot.go",
+		"partition_summary.go",
+		"partition_snapshot.go",
+		"group_summary.go",
+		"group_snapshot.go",
+	)
+	for _, forbidden := range []string{
+		"markActive",
+		"markActiveIndex",
+		"markInactiveIndex",
+		"markDirty",
+		"markDirtyIndex",
+		"markAllDirty",
+		"markDirtyProcessed",
+		"markDirtyIndexesProcessed",
+		"resetDirty",
+		"resetDirtyIndexes",
+		"observeControllerActivity",
+		"observeControllerActivityWithDirtyIndexes",
+	} {
+		if facts.hasIdentifier(forbidden) || facts.hasSelector(forbidden) || facts.hasCall(forbidden) {
+			t.Fatalf("snapshot/summary code references mutating active-registry API %q", forbidden)
+		}
+	}
+}
+
 func TestGroupSnapshotDoesNotTouchPoolHotPath(t *testing.T) {
 	facts := parsePolicyPublicationASTFacts(t, "group_snapshot.go")
 	assertPolicyPublicationFileHasNoCalls(t, facts, "group_snapshot.go", "Get", "Put", "Trim", "TrimClass", "TrimShard")
@@ -209,6 +275,50 @@ func TestGroupSummaryDoesNotEmbedFullSnapshots(t *testing.T) {
 	for _, forbidden := range []string{"PoolPartitionSnapshot", "PoolSnapshot"} {
 		if facts.hasIdentifier(forbidden) || facts.hasSelector(forbidden) || facts.hasCall(forbidden) {
 			t.Fatalf("group_summary.go references %q; group summary must not embed full snapshots", forbidden)
+		}
+	}
+}
+
+func TestGroupCodeDoesNotComputePartitionActiveSampling(t *testing.T) {
+	facts := parsePolicyPublicationASTFactsForFiles(t,
+		"group.go",
+		"group_coordinator.go",
+		"group_coordinator_evaluation.go",
+		"group_summary.go",
+		"group_snapshot.go",
+	)
+	for _, forbidden := range []string{
+		"partitionActiveRegistry",
+		"activeRegistry",
+		"controllerSamplingDecision",
+		"controllerSampleIndexes",
+		"mergePartitionIndexSets",
+		"allPartitionIndexes",
+		"markDirtyProcessed",
+		"markDirtyIndexesProcessed",
+	} {
+		if facts.hasIdentifier(forbidden) || facts.hasSelector(forbidden) || facts.hasCall(forbidden) {
+			t.Fatalf("group code references partition active sampling primitive %q", forbidden)
+		}
+	}
+}
+
+func TestPartitionActiveRegistryDoesNotTouchPoolHotPath(t *testing.T) {
+	facts := parsePolicyPublicationASTFacts(t, "partition_active_registry.go")
+	for _, forbidden := range []string{
+		"Get",
+		"Put",
+		"classState",
+		"bucket",
+		"shard",
+		"PoolGroup",
+		"startControllerScheduler",
+		"stopControllerScheduler",
+		"StartScheduler",
+		"StopScheduler",
+	} {
+		if facts.hasIdentifier(forbidden) || facts.hasSelector(forbidden) || facts.hasCall(forbidden) {
+			t.Fatalf("partition_active_registry.go references %q; active registry must stay partition-control local", forbidden)
 		}
 	}
 }

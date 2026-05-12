@@ -26,8 +26,14 @@ func (p *PoolPartition) commitPartitionPolicyPublicationLocked(
 	plan *partitionPolicyPublicationPlan,
 ) {
 	runtime := plan.runtime
+	samplingChanged := partitionControllerSamplingPolicyChanged(runtime.Policy.Controller.Sampling, normalized.Controller.Sampling)
 
 	p.publishRuntimeSnapshot(newPartitionRuntimeSnapshotWithPressure(plan.generation, normalized, runtime.Pressure))
+	p.controller.policy = normalized.Normalize()
+	if samplingChanged {
+		p.controller.forceFullScan = true
+		p.controller.cyclesSinceFullScan = 0
+	}
 
 	result.Generation = plan.generation
 	result.Published = true
@@ -39,6 +45,10 @@ func (p *PoolPartition) commitPartitionPolicyPublicationLocked(
 	}
 
 	p.applyPartitionPolicyShrinkTrim(normalized, result, plan)
+}
+
+func partitionControllerSamplingPolicyChanged(previous, next PartitionControllerSamplingPolicy) bool {
+	return previous.Normalize() != next.Normalize()
 }
 
 func (p *PoolPartition) applyPartitionPolicyShrinkTrim(

@@ -243,6 +243,26 @@ func (r *partitionActiveRegistry) resetDirty() {
 	}
 }
 
+// resetDirtyIndexes clears only dirty markers that the controller sampled.
+func (r *partitionActiveRegistry) resetDirtyIndexes(indexes []int) error {
+	if r == nil || len(indexes) == 0 {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	changed := false
+	for _, index := range indexes {
+		if !r.validIndex(index) {
+			return newError(ErrInvalidOptions, errPartitionActiveRegistryIndexInvalid)
+		}
+		changed = partitionActiveRegistryClearBit(r.dirtyBits, index) || changed
+	}
+	if changed {
+		r.advanceLocked()
+	}
+	return nil
+}
+
 // observeControllerActivity updates active markers from sampled controller
 // window activity.
 //
@@ -350,6 +370,11 @@ func (p *PoolPartition) controllerDirtyIndexes(dst []int) []int {
 func (p *PoolPartition) markDirtyProcessed() {
 	p.mustBeInitialized()
 	p.activeRegistry.resetDirty()
+}
+
+func (p *PoolPartition) markDirtyIndexesProcessed(indexes []int) error {
+	p.mustBeInitialized()
+	return p.activeRegistry.resetDirtyIndexes(indexes)
 }
 
 // validIndex reports whether index names a configured Pool.

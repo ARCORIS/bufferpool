@@ -57,6 +57,24 @@ func TestPartitionPolicyNormalizesEnabledControllerScheduler(t *testing.T) {
 	}
 }
 
+func TestPartitionControllerSamplingPolicyNormalizeAndValidate(t *testing.T) {
+	normalized := (PartitionControllerSamplingPolicy{}).Normalize()
+	if normalized.Mode != PartitionControllerSamplingModeActive ||
+		normalized.FullScanInterval != defaultPartitionControllerFullScanInterval {
+		t.Fatalf("Normalize() = %+v, want active interval %d", normalized, defaultPartitionControllerFullScanInterval)
+	}
+	requirePartitionNoError(t, normalized.validate())
+
+	full := PartitionControllerSamplingPolicy{Mode: PartitionControllerSamplingModeFull}
+	if got := full.Normalize(); got.Mode != PartitionControllerSamplingModeFull ||
+		got.FullScanInterval != defaultPartitionControllerFullScanInterval {
+		t.Fatalf("full Normalize() = %+v", got)
+	}
+
+	invalid := PartitionControllerSamplingPolicy{Mode: PartitionControllerSamplingMode(99), FullScanInterval: 1}
+	requirePartitionErrorIs(t, invalid.validate(), ErrInvalidPolicy)
+}
+
 // TestDefaultPartitionPolicyIsManual pins the default partition policy as
 // explicit manual orchestration. Manual Tick and TickInto remain supported, and
 // no scheduler fields are enabled or filled by default.

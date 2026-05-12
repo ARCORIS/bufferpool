@@ -280,6 +280,100 @@ func TestPartitionActiveRegistryIdleExpiryScaffolding(t *testing.T) {
 	}
 }
 
+func TestPartitionActiveRegistryIdleExpiryAfterCleanNoDeltaWindows(t *testing.T) {
+	registry := newPartitionActiveRegistry([]string{"alpha"})
+	indexes := []int{0}
+	activeDeltas := []bool{false}
+
+	requirePartitionNoError(t, registry.observeControllerActivityWithDirtyIndexes(indexes, activeDeltas, nil))
+	if active := registry.activeIndexes(nil); len(active) != 1 || active[0] != 0 {
+		t.Fatalf("active after first idle window = %v, want [0]", active)
+	}
+	requirePartitionNoError(t, registry.observeControllerActivityWithDirtyIndexes(indexes, activeDeltas, nil))
+	if active := registry.activeIndexes(nil); len(active) != 0 {
+		t.Fatalf("active after idle expiry = %v, want empty", active)
+	}
+}
+
+func TestPartitionActiveRegistryDirtyPoolDoesNotExpireBeforeProcessed(t *testing.T) {
+	registry := newPartitionActiveRegistry([]string{"alpha"})
+	requirePartitionNoError(t, registry.markDirtyIndex(0))
+	indexes := []int{0}
+	activeDeltas := []bool{false}
+	dirtyIndexes := registry.dirtyIndexes(nil)
+
+	requirePartitionNoError(t, registry.observeControllerActivityWithDirtyIndexes(indexes, activeDeltas, dirtyIndexes))
+	requirePartitionNoError(t, registry.observeControllerActivityWithDirtyIndexes(indexes, activeDeltas, dirtyIndexes))
+	if active := registry.activeIndexes(nil); len(active) != 1 || active[0] != 0 {
+		t.Fatalf("dirty active after idle windows = %v, want [0]", active)
+	}
+}
+
+func TestPartitionActiveRegistryInactivePoolReactivatedByAcquire(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha")
+	requirePartitionNoError(t, partition.activeRegistry.markInactiveIndex(0))
+	partition.activeRegistry.resetDirty()
+
+	lease, err := partition.Acquire("alpha", 300)
+	requirePartitionNoError(t, err)
+	defer func() { requirePartitionNoError(t, partition.Release(lease, lease.Buffer())) }()
+
+	if active := partition.activeRegistry.activeIndexes(nil); len(active) != 1 || active[0] != 0 {
+		t.Fatalf("active after acquire = %v, want [0]", active)
+	}
+}
+
+func TestPartitionActiveRegistryInactiveDirtyPoolSelected(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha", "beta")
+	tickPartitionForSamplingTest(t, partition)
+	deactivateAllPartitionPoolsForSamplingTest(t, partition)
+	requirePartitionNoError(t, partition.activeRegistry.markDirtyIndex(1))
+
+	decision := partition.controllerSamplingDecision(nil)
+	if decision.Reason != partitionSamplingReasonDirty ||
+		len(decision.Indexes) != 1 ||
+		decision.Indexes[0] != 1 {
+		t.Fatalf("sampling decision = %+v, want dirty beta only", decision)
+	}
+}
+
+func TestPartitionActiveRegistryGenerationAdvancesOnActiveDirtyStateChanges(t *testing.T) {
+	registry := newPartitionActiveRegistry([]string{"alpha"})
+	before := registry.generationSnapshot()
+
+	requirePartitionNoError(t, registry.markInactiveIndex(0))
+	afterInactive := registry.generationSnapshot()
+	if !afterInactive.After(before) {
+		t.Fatalf("generation after inactive = %s, want after %s", afterInactive, before)
+	}
+	requirePartitionNoError(t, registry.markActiveIndex(0))
+	afterActive := registry.generationSnapshot()
+	if !afterActive.After(afterInactive) {
+		t.Fatalf("generation after active = %s, want after %s", afterActive, afterInactive)
+	}
+	requirePartitionNoError(t, registry.markDirtyIndex(0))
+	if afterDirty := registry.generationSnapshot(); !afterDirty.After(afterActive) {
+		t.Fatalf("generation after dirty = %s, want after %s", afterDirty, afterActive)
+	}
+}
+
+func TestPartitionActiveRegistryGenerationDoesNotAdvanceForRepeatedSameMarker(t *testing.T) {
+	registry := newPartitionActiveRegistry([]string{"alpha"})
+
+	beforeActive := registry.generationSnapshot()
+	requirePartitionNoError(t, registry.markActiveIndex(0))
+	if got := registry.generationSnapshot(); got != beforeActive {
+		t.Fatalf("generation after repeated active = %s, want %s", got, beforeActive)
+	}
+
+	requirePartitionNoError(t, registry.markDirtyIndex(0))
+	beforeDirty := registry.generationSnapshot()
+	requirePartitionNoError(t, registry.markDirtyIndex(0))
+	if got := registry.generationSnapshot(); got != beforeDirty {
+		t.Fatalf("generation after repeated dirty = %s, want %s", got, beforeDirty)
+	}
+}
+
 // TestPoolPartitionMarksActivityFromAcquireReleaseAndPolicyPublish verifies integration markers.
 func TestPoolPartitionMarksActivityFromAcquireReleaseAndPolicyPublish(t *testing.T) {
 	partition := testNewPoolPartition(t, "alpha", "beta")

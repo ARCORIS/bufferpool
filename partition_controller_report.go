@@ -44,6 +44,18 @@ type PartitionControllerReport struct {
 	// Sample is the detailed aggregate sample captured by the tick.
 	Sample PoolPartitionSample
 
+	// SamplingFullScan reports whether controller sampling inspected every Pool.
+	SamplingFullScan bool
+
+	// SamplingReason is a stable diagnostic reason for the selected sample set.
+	SamplingReason string
+
+	// ActivePoolCount is the active marker count observed at sampling decision time.
+	ActivePoolCount int
+
+	// DirtyPoolCount is the dirty marker count observed at sampling decision time.
+	DirtyPoolCount int
+
 	// Metrics is the lifetime-derived metrics projection from Sample.
 	Metrics PoolPartitionMetrics
 
@@ -203,10 +215,14 @@ func (c *partitionControllerCycleEvaluation) report(
 		PolicyGeneration: c.sample.PolicyGeneration,
 		Lifecycle:        lifecycle,
 
-		Sample:  c.sample,
-		Metrics: c.metrics,
-		Window:  c.window,
-		Rates:   c.rates,
+		Sample:           c.sample,
+		SamplingFullScan: c.sampling.FullScan,
+		SamplingReason:   c.sampling.Reason,
+		ActivePoolCount:  c.sampling.ActivePoolCount,
+		DirtyPoolCount:   c.sampling.DirtyPoolCount,
+		Metrics:          c.metrics,
+		Window:           c.window,
+		Rates:            c.rates,
 
 		EWMA:        c.ewma,
 		Scores:      c.scores,

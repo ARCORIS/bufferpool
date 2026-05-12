@@ -353,6 +353,61 @@ func BenchmarkPoolPartitionTickAppliedController(b *testing.B) {
 	partitionBenchmarkReportSink = report
 }
 
+func BenchmarkPartitionControllerTickFullScan(b *testing.B) {
+	partition := partitionBenchmarkNew(b, 256)
+	policy := partition.Policy()
+	policy.Controller.Sampling.Mode = PartitionControllerSamplingModeFull
+	if _, err := partition.PublishPolicy(policy); err != nil {
+		b.Fatalf("PublishPolicy() error = %v", err)
+	}
+	report := PartitionControllerReport{Sample: PoolPartitionSample{Pools: make([]PoolPartitionPoolSample, 0, 256)}}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := partition.TickInto(&report); err != nil {
+			b.Fatalf("TickInto() returned error: %v", err)
+		}
+	}
+	partitionBenchmarkReportSink = report
+}
+
+func BenchmarkPartitionControllerTickActiveSampling(b *testing.B) {
+	benchmarkPartitionControllerTickSelected(b, 256, 8, false)
+}
+
+func BenchmarkPartitionControllerTickActiveSamplingManyPools(b *testing.B) {
+	benchmarkPartitionControllerTickSelected(b, 1024, 16, false)
+}
+
+func BenchmarkPartitionControllerTickDirtyOnlySampling(b *testing.B) {
+	benchmarkPartitionControllerTickSelected(b, 256, 8, true)
+}
+
+func BenchmarkPartitionControllerTickFullScanInterval(b *testing.B) {
+	config := testPartitionConfig(partitionBenchmarkPoolNames(256)...)
+	config.Policy.Controller.Sampling = PartitionControllerSamplingPolicy{
+		Mode:             PartitionControllerSamplingModeActive,
+		FullScanInterval: 1,
+	}
+	partition := MustNewPoolPartition(config)
+	b.Cleanup(func() { _ = partition.Close() })
+	report := PartitionControllerReport{Sample: PoolPartitionSample{Pools: make([]PoolPartitionPoolSample, 0, 256)}}
+	if err := partition.TickInto(&report); err != nil {
+		b.Fatalf("warm TickInto() returned error: %v", err)
+	}
+	partitionBenchmarkDeactivateAll(b, partition)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := partition.TickInto(&report); err != nil {
+			b.Fatalf("TickInto() returned error: %v", err)
+		}
+	}
+	partitionBenchmarkReportSink = report
+}
+
 // BenchmarkPoolPartitionMetrics measures public lifetime-derived metrics.
 func BenchmarkPoolPartitionMetrics(b *testing.B) {
 	partition := partitionBenchmarkNew(b, 16)
@@ -382,6 +437,10 @@ func BenchmarkPoolPartitionActiveRegistryActiveIndexes(b *testing.B) {
 	partitionBenchmarkIndexSink = indexes
 }
 
+func BenchmarkPartitionActiveRegistryActiveIndexes(b *testing.B) {
+	BenchmarkPoolPartitionActiveRegistryActiveIndexes(b)
+}
+
 // BenchmarkPoolPartitionActiveRegistryDirtyIndexes measures dirty-index copy.
 // Dirty markers are state flags, not an activity event log.
 func BenchmarkPoolPartitionActiveRegistryDirtyIndexes(b *testing.B) {
@@ -403,6 +462,10 @@ func BenchmarkPoolPartitionActiveRegistryDirtyIndexes(b *testing.B) {
 		indexes = registry.dirtyIndexes(indexes)
 	}
 	partitionBenchmarkIndexSink = indexes
+}
+
+func BenchmarkPartitionActiveRegistryDirtyIndexes(b *testing.B) {
+	BenchmarkPoolPartitionActiveRegistryDirtyIndexes(b)
 }
 
 // BenchmarkPoolPartitionActiveRegistry measures controller activity observation
@@ -428,6 +491,10 @@ func BenchmarkPoolPartitionActiveRegistry(b *testing.B) {
 		}
 	}
 	partitionBenchmarkIndexSink = registry.activeIndexes(partitionBenchmarkIndexSink)
+}
+
+func BenchmarkPartitionActiveRegistryObserveActivity(b *testing.B) {
+	BenchmarkPoolPartitionActiveRegistry(b)
 }
 
 // BenchmarkPoolPartitionSampleSelectedIndexes measures the selected-index
@@ -737,17 +804,59 @@ func BenchmarkPoolPartitionDrain(b *testing.B) {
 func partitionBenchmarkNew(b *testing.B, poolCount int) *PoolPartition {
 	b.Helper()
 
-	names := make([]string, poolCount)
-	for index := range names {
-		names[index] = "pool_" + strconv.Itoa(index)
-	}
-
-	partition := MustNewPoolPartition(testPartitionConfig(names...))
+	partition := MustNewPoolPartition(testPartitionConfig(partitionBenchmarkPoolNames(poolCount)...))
 	b.Cleanup(func() {
 		_ = partition.Close()
 	})
 
 	return partition
+}
+
+func partitionBenchmarkPoolNames(poolCount int) []string {
+	names := make([]string, poolCount)
+	for index := range names {
+		names[index] = "pool_" + strconv.Itoa(index)
+	}
+	return names
+}
+
+func benchmarkPartitionControllerTickSelected(b *testing.B, poolCount int, selectedCount int, dirty bool) {
+	b.Helper()
+
+	partition := partitionBenchmarkNew(b, poolCount)
+	report := PartitionControllerReport{Sample: PoolPartitionSample{Pools: make([]PoolPartitionPoolSample, 0, selectedCount)}}
+	if err := partition.TickInto(&report); err != nil {
+		b.Fatalf("warm TickInto() returned error: %v", err)
+	}
+	partitionBenchmarkDeactivateAll(b, partition)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		for index := 0; index < selectedCount && index < len(partition.registry.entries); index++ {
+			if dirty {
+				if err := partition.activeRegistry.markDirtyIndex(index); err != nil {
+					b.Fatalf("markDirtyIndex(%d) returned error: %v", index, err)
+				}
+			} else if err := partition.activeRegistry.markActiveIndex(index); err != nil {
+				b.Fatalf("markActiveIndex(%d) returned error: %v", index, err)
+			}
+		}
+		if err := partition.TickInto(&report); err != nil {
+			b.Fatalf("TickInto() returned error: %v", err)
+		}
+	}
+	partitionBenchmarkReportSink = report
+}
+
+func partitionBenchmarkDeactivateAll(b *testing.B, partition *PoolPartition) {
+	b.Helper()
+	for index := range partition.registry.entries {
+		if err := partition.activeRegistry.markInactiveIndex(index); err != nil {
+			b.Fatalf("markInactiveIndex(%d) returned error: %v", index, err)
+		}
+	}
+	partition.activeRegistry.resetDirty()
 }
 
 // partitionBenchmarkAcquireActive creates active leases for sample benchmarks.

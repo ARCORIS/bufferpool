@@ -23,16 +23,6 @@ import (
 	"arcoris.dev/bufferpool/internal/clock"
 )
 
-const (
-	// partitionControllerFullScanInterval bounds how long inactive Pools can avoid
-	// controller sampling.
-	//
-	// The controller has no background goroutine. Full scans happen only on manual
-	// foreground TickInto calls and exist to revalidate inactive Pools without
-	// making every tick scan every Pool.
-	partitionControllerFullScanInterval uint64 = 16
-)
-
 // partitionController owns adaptive partition-local state.
 //
 // TickInto is the only writer. Pool.Get, Pool.Put, LeaseRegistry, PoolGroup, and
@@ -79,6 +69,16 @@ type partitionController struct {
 
 	// cycles counts foreground controller cycles.
 	cycles uint64
+
+	// cyclesSinceFullScan counts applied active-sampling cycles since the last
+	// recovery full scan.
+	cyclesSinceFullScan uint64
+
+	// forceFullScan requests a recovery sample after sampling policy changes.
+	forceFullScan bool
+
+	// lastSampleScope records the applied sampling scope for diagnostics tests.
+	lastSampleScope PoolPartitionSampleScope
 }
 
 // init prepares partition controller state in place.

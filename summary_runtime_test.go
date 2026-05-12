@@ -519,6 +519,67 @@ func TestPoolPartitionSnapshotActiveDirtyCounts(t *testing.T) {
 	}
 }
 
+func TestPoolPartitionSummaryActiveDirtyCountsAfterIdleExpiry(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha", "beta")
+	expirePartitionActiveRegistryForSummaryTest(t, partition)
+
+	summary := partition.Summary()
+	if summary.ActivePoolCount != 0 || summary.DirtyPoolCount != 0 {
+		t.Fatalf("summary active/dirty after expiry = %d/%d, want 0/0", summary.ActivePoolCount, summary.DirtyPoolCount)
+	}
+}
+
+func TestPoolPartitionSnapshotActiveDirtyCountsAfterIdleExpiry(t *testing.T) {
+	partition := testNewPoolPartition(t, "alpha", "beta")
+	expirePartitionActiveRegistryForSummaryTest(t, partition)
+
+	snapshot := partition.Snapshot()
+	if snapshot.ActivePoolCount != 0 || snapshot.DirtyPoolCount != 0 {
+		t.Fatalf("snapshot active/dirty after expiry = %d/%d, want 0/0", snapshot.ActivePoolCount, snapshot.DirtyPoolCount)
+	}
+}
+
+func TestPoolGroupSummaryPartitionActiveDirtyCountsAfterIdleExpiry(t *testing.T) {
+	group := testNewPoolGroup(t, "alpha")
+	partition, ok := group.partition("alpha")
+	if !ok {
+		t.Fatal("partition alpha not found")
+	}
+	expirePartitionActiveRegistryForSummaryTest(t, partition)
+
+	summary := group.Summary()
+	if len(summary.Partitions) != 1 ||
+		summary.Partitions[0].ActivePoolCount != 0 ||
+		summary.Partitions[0].DirtyPoolCount != 0 {
+		t.Fatalf("group summary partitions = %+v, want expired active/dirty counts", summary.Partitions)
+	}
+}
+
+func TestPoolGroupSnapshotPartitionActiveDirtyCountsAfterIdleExpiry(t *testing.T) {
+	group := testNewPoolGroup(t, "alpha")
+	partition, ok := group.partition("alpha")
+	if !ok {
+		t.Fatal("partition alpha not found")
+	}
+	expirePartitionActiveRegistryForSummaryTest(t, partition)
+
+	snapshot := group.Snapshot()
+	if len(snapshot.Partitions) != 1 ||
+		snapshot.Partitions[0].ActivePoolCount != 0 ||
+		snapshot.Partitions[0].DirtyPoolCount != 0 ||
+		snapshot.Partitions[0].Partition.ActivePoolCount != 0 ||
+		snapshot.Partitions[0].Partition.DirtyPoolCount != 0 {
+		t.Fatalf("group snapshot partitions = %+v, want expired active/dirty counts", snapshot.Partitions)
+	}
+}
+
+func expirePartitionActiveRegistryForSummaryTest(t *testing.T, partition *PoolPartition) {
+	t.Helper()
+	for i := 0; i < 3; i++ {
+		requirePartitionNoError(t, partition.TickInto(&PartitionControllerReport{}))
+	}
+}
+
 func TestPoolPartitionSummaryPoolSliceCopySafety(t *testing.T) {
 	partition := testNewPoolPartition(t, "primary")
 

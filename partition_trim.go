@@ -307,10 +307,10 @@ func newPartitionPolicyShrinkTrimPlan(policy PartitionTrimPolicy, pressureLevel 
 }
 
 func (p *PoolPartition) executeTrimPlan(plan PartitionTrimPlan) PartitionTrimResult {
-	return p.executeTrimPlanWithScoring(plan, partitionTrimScoringContext{})
+	return p.executeTrimPlanWithScoring(plan, partitionTrimScoringContext{}, nil)
 }
 
-func (p *PoolPartition) executeTrimPlanWithScoring(plan PartitionTrimPlan, scoring partitionTrimScoringContext) PartitionTrimResult {
+func (p *PoolPartition) executeTrimPlanWithScoring(plan PartitionTrimPlan, scoring partitionTrimScoringContext, indexes []int) PartitionTrimResult {
 	if !plan.Enabled {
 		return PartitionTrimResult{Reason: plan.Reason}
 	}
@@ -322,7 +322,7 @@ func (p *PoolPartition) executeTrimPlanWithScoring(plan PartitionTrimPlan, scori
 	remainingBytes := plan.MaxBytesPerCycle
 	remainingBuffers := plan.MaxBuffersPerCycle
 
-	candidates := p.partitionTrimCandidates(plan.PressureLevel, scoring)
+	candidates := p.partitionTrimCandidates(plan.PressureLevel, scoring, indexes)
 	result.CandidatePools = partitionTrimCandidateReports(candidates)
 
 	for _, candidate := range candidates {
@@ -420,9 +420,19 @@ type partitionTrimCandidate struct {
 	pressure        float64
 }
 
-func (p *PoolPartition) partitionTrimCandidates(pressureLevel PressureLevel, scoring partitionTrimScoringContext) []partitionTrimCandidate {
-	candidates := make([]partitionTrimCandidate, 0, len(p.registry.entries))
-	for _, entry := range p.registry.entries {
+func (p *PoolPartition) partitionTrimCandidates(pressureLevel PressureLevel, scoring partitionTrimScoringContext, indexes []int) []partitionTrimCandidate {
+	entries := p.registry.entries
+	if indexes != nil {
+		entries = make([]partitionPoolEntry, 0, len(indexes))
+		for _, index := range indexes {
+			if index >= 0 && index < len(p.registry.entries) {
+				entries = append(entries, p.registry.entries[index])
+			}
+		}
+	}
+
+	candidates := make([]partitionTrimCandidate, 0, len(entries))
+	for _, entry := range entries {
 		retainedBytes, retainedBuffers, overTargetBytes, capacityWaste := partitionTrimPoolUsage(entry.pool)
 		if retainedBytes == 0 {
 			continue

@@ -72,6 +72,19 @@ func BenchmarkPoolPartitionSummary(b *testing.B) {
 	}
 }
 
+func BenchmarkPoolPartitionSummaryActiveDirtyCounts(b *testing.B) {
+	partition := partitionBenchmarkNew(b, 64)
+	for index := 0; index < len(partition.registry.entries); index += 4 {
+		_ = partition.activeRegistry.markDirtyIndex(index)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		partitionBenchmarkSummarySink = partition.Summary()
+	}
+}
+
 func BenchmarkPoolPartitionSnapshot(b *testing.B) {
 	partition := partitionBenchmarkNew(b, 4)
 

@@ -78,9 +78,13 @@ func (p *PoolPartition) evaluatePartitionControllerCycle(dst *PartitionControlle
 	runtime := p.currentRuntimeSnapshot()
 	now := clockNow(p.controller.clock)
 
-	indexes := p.controllerSampleIndexes(nil)
+	sampling := p.controllerSamplingDecision(nil)
 	sample := dst.Sample
-	p.sampleIndexesWithRuntimeAndGeneration(&sample, runtime, generation, indexes, true)
+	if sampling.FullScan {
+		p.sampleWithRuntimeAndGeneration(&sample, runtime, generation, true)
+	} else {
+		p.sampleIndexesWithRuntimeAndGeneration(&sample, runtime, generation, sampling.Indexes, true)
+	}
 
 	previous := sample
 	elapsed := time.Duration(0)
@@ -101,8 +105,7 @@ func (p *PoolPartition) evaluatePartitionControllerCycle(dst *PartitionControlle
 	scores := NewPoolPartitionScores(rates, ewma, budget, pressure)
 	trimPlan := newPartitionTrimPlan(runtime.Policy.Trim, pressure, sample)
 
-	dirtyIndexes := p.activeRegistry.dirtyIndexes(nil)
-	activeDeltas := controllerPoolActivityDeltas(indexes, window, dirtyIndexes)
+	activeDeltas := controllerPoolActivityDeltas(sampling.Indexes, window, sampling.DirtyIndexes)
 
 	budgetPublication := p.controllerPoolBudgetReport(generation, runtime, window, elapsed, nextClassEWMA)
 
@@ -110,7 +113,7 @@ func (p *PoolPartition) evaluatePartitionControllerCycle(dst *PartitionControlle
 		generation:        generation,
 		runtime:           runtime,
 		now:               now,
-		indexes:           indexes,
+		sampling:          sampling,
 		sample:            sample,
 		previous:          previous,
 		elapsed:           elapsed,
@@ -123,7 +126,6 @@ func (p *PoolPartition) evaluatePartitionControllerCycle(dst *PartitionControlle
 		pressure:          pressure,
 		scores:            scores,
 		trimPlan:          trimPlan,
-		dirtyIndexes:      dirtyIndexes,
 		activeDeltas:      activeDeltas,
 		budgetPublication: budgetPublication,
 		poolBudgetTargets: budgetPublication.Targets,
